@@ -1,0 +1,42 @@
+# Composite action: scan a local Docker image for known vulnerabilities
+# (CVEs) with Trivy. HIGH and CRITICAL findings fail the step, so a
+# vulnerable image never reaches the registry.
+
+name: Docker image scan
+description: Scans a local Docker image with Trivy and fails on serious vulnerabilities.
+
+inputs:
+  image-ref:
+    description: The local image to scan, e.g. "python-demo-app:<sha>".
+    required: true
+  severity:
+    description: Severities that fail the scan.
+    required: false
+    default: "HIGH,CRITICAL"
+  ignore-unfixed:
+    description: Skip vulnerabilities that have no fix available yet ("true"/"false").
+    required: false
+    default: "true"
+  trivyignores:
+    description: Optional path to a Trivy ignore file listing accepted findings, with reasons.
+    required: false
+    default: ""
+  trivy-version:
+    description: Trivy version.
+    required: false
+    default: "v0.77.0"
+
+runs:
+  using: composite
+  steps:
+    - name: Trivy image scan
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        version: ${{ inputs.trivy-version }}
+        scan-type: image
+        image-ref: ${{ inputs.image-ref }}
+        severity: ${{ inputs.severity }}
+        ignore-unfixed: ${{ inputs.ignore-unfixed }}
+        trivyignores: ${{ inputs.trivyignores }}
+        exit-code: "1"
+        hide-progress: true

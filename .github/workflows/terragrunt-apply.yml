@@ -1,0 +1,122 @@
+# Reusable workflow: Terragrunt APPLY. Creates/changes resources in Azure.
+#
+# Safety:
+#   - Runs in a GitHub environment, so that environment's protection rules
+#     (required reviewers, allowed branches) must pass BEFORE the job starts.
+#   - One apply per environment at a time (concurrency); a second waits.
+#   - "run --all" applies in dependency order; if a unit fails, the units
+#     that depend on it are NOT applied.
+#
+# Why no saved plan file: on a first deployment, downstream units can only
+# be planned with placeholder (mock) values, because what they depend on
+# doesn't exist yet. A saved plan would apply those placeholders. Applying
+# without one makes each unit plan with REAL values, right before it applies.
+# Review the plan run (terragrunt-plan.yml) before approving an apply.
+
+name: Terragrunt apply
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to run in, e.g. "dev" or "prod". Its variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are used to sign in, and its protection rules (e.g. required reviewers) apply.
+        type: string
+        required: true
+      working-directory:
+        description: Folder to run in, relative to the repo root. An environment folder ("dev") runs every unit in it, in dependency order; a unit folder ("dev/network/vnet") runs just that unit.
+        type: string
+        required: true
+      terraform-version:
+        description: Terraform version.
+        type: string
+        default: "1.17.3"
+      terragrunt-version:
+        description: Terragrunt version.
+        type: string
+        default: v1.2.4
+
+# id-token: write lets the job ask GitHub for its OIDC token (Azure sign-in).
+# The caller must grant it too.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  apply:
+    name: Apply (${{ inputs.environment }}, ${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: terragrunt-apply-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false # Never cancel an apply halfway
+    env:
+      TG_TF_PATH: terraform
+      TG_NON_INTERACTIVE: "true"
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      # Refuse anything outside the repo, and folders without Terragrunt
+      # config, BEFORE signing in to Azure.
+      - name: Check the working directory
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$WORKING_DIRECTORY" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ || "$WORKING_DIRECTORY" == *..* ]]; then
+            echo "::error::working-directory '$WORKING_DIRECTORY' must be a plain relative path like dev/network/vnet."
+            exit 1
+          fi
+          if ! find "src/$WORKING_DIRECTORY" -name terragrunt.hcl -not -path '*/.terragrunt-cache/*' 2>/dev/null | grep -q .; then
+            echo "::error::'$WORKING_DIRECTORY' has no Terragrunt units (no terragrunt.hcl inside)."
+            exit 1
+          fi
+
+      - name: Install Terraform
+        uses: ./.reusable/actions/setup-terraform
+        with:
+          version: ${{ inputs.terraform-version }}
+
+      - name: Install Terragrunt
+        uses: ./.reusable/actions/setup-terragrunt
+        with:
+          version: ${{ inputs.terragrunt-version }}
+
+      - name: Sign in to Azure (OIDC)
+        uses: ./.reusable/actions/azure-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: terragrunt apply
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          terragrunt run --all --working-dir "src/$WORKING_DIRECTORY" --no-color -- apply -input=false -auto-approve 2>&1 | tee "$RUNNER_TEMP/apply.log"
+
+      - name: Apply summary
+        if: always()
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          {
+            echo "### Terragrunt apply: $ENVIRONMENT / $WORKING_DIRECTORY"
+            echo '```'
+            grep -E "Apply complete|Excluded|Error|Succeeded|Failed" "$RUNNER_TEMP/apply.log" | sed -E 's/^[0-9:.]+ +[A-Z]+ +//' || echo "(no apply lines found)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,139 @@
+# Reusable workflow: Terraform formatting, validation and tests.
+#
+# A REUSABLE workflow is a whole set of JOBS that other repositories call with
+# "uses:" at the job level (instead of copying them). Example caller:
+#
+#   jobs:
+#     validate:
+#       uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v1.0.0
+#       with:
+#         modules-path: modules
+#
+# Jobs: format check -> find module folders -> one validate+test job per module.
+# Nothing signs in to Azure; tests use Terraform's mock provider.
+
+name: Terraform validate
+
+on:
+  workflow_call:
+    inputs:
+      modules-path:
+        description: Folder (relative to the repo root) holding one subfolder per Terraform module.
+        type: string
+        default: modules
+      terraform-version:
+        description: Terraform version.
+        type: string
+        default: "1.17.3"
+      run-tests:
+        description: Run "terraform test" in each module.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Format check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      # The composite actions live in THIS repo. job.workflow_repository and
+      # job.workflow_sha point at this reusable workflow's own repo and exact
+      # commit, so callers always get actions from the same version they chose.
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: ./.reusable/actions/setup-terraform
+        with:
+          version: ${{ inputs.terraform-version }}
+
+      - name: terraform fmt -check
+        working-directory: src
+        run: terraform fmt -check -recursive -diff
+
+  find-modules:
+    name: Find modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.list.outputs.modules }}
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List module folders
+        id: list
+        env:
+          MODULES_PATH: ${{ inputs.modules-path }}
+        run: |
+          set -euo pipefail
+          # Only a plain relative folder inside the repo is accepted.
+          if [[ "$MODULES_PATH" == /* || "$MODULES_PATH" == *..* || ! -d "$MODULES_PATH" ]]; then
+            echo "::error::modules-path '$MODULES_PATH' must be an existing folder inside the repository."
+            exit 1
+          fi
+          modules=$(find "$MODULES_PATH" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | jq -R . | jq -cs .)
+          if [[ "$modules" == "[]" ]]; then
+            echo "::error::No module folders found in '$MODULES_PATH'."
+            exit 1
+          fi
+          echo "Found: $modules"
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+
+  validate-and-test:
+    name: Validate & test (${{ matrix.module }})
+    needs: find-modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.find-modules.outputs.modules) }}
+    defaults:
+      run:
+        working-directory: src/${{ inputs.modules-path }}/${{ matrix.module }}
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: ./.reusable/actions/setup-terraform
+        with:
+          version: ${{ inputs.terraform-version }}
+
+      - name: terraform init (no backend, no Azure)
+        run: terraform init -backend=false -input=false
+
+      - name: terraform validate
+        run: terraform validate
+
+      - name: terraform test
+        if: inputs.run-tests
+        run: terraform test

@@ -6,3 +6,6 @@
 __pycache__/
 .venv/
 *.pyc
+
+# Lock files of the test fixtures (no providers to pin)
+tests/fixtures/**/.terraform.lock.hcl

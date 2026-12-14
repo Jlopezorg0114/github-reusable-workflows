@@ -1,0 +1,69 @@
+# Reusable workflow: scan infrastructure code (Terraform, Dockerfiles,
+# Kubernetes YAML...) for insecure settings with Trivy. Findings at the
+# chosen severities fail the job. Accepted findings go in an ignore file,
+# each with a written reason. Nothing signs in to Azure.
+
+name: IaC security scan
+
+on:
+  workflow_call:
+    inputs:
+      scan-ref:
+        description: Folder to scan, relative to the repo root.
+        type: string
+        default: "."
+      severity:
+        description: Severities that fail the scan.
+        type: string
+        default: HIGH,CRITICAL
+      trivyignores:
+        description: Ignore file (relative to the repo root). Skipped if it doesn't exist.
+        type: string
+        default: .trivyignore.yaml
+      trivy-version:
+        description: Trivy version.
+        type: string
+        default: v0.77.0
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Security scan (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        id: inputs
+        env:
+          SCAN_REF: ${{ inputs.scan-ref }}
+          IGNORE_FILE: ${{ inputs.trivyignores }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCAN_REF" == /* || "$SCAN_REF" == *..* || ! -e "$SCAN_REF" ]]; then
+            echo "::error::scan-ref '$SCAN_REF' must exist inside the repository."
+            exit 1
+          fi
+          if [[ -n "$IGNORE_FILE" && -f "$IGNORE_FILE" && "$IGNORE_FILE" != *..* ]]; then
+            echo "ignore-file=$IGNORE_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "No ignore file used."
+            echo "ignore-file=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ inputs.trivy-version }}
+          scan-type: config
+          scan-ref: ${{ inputs.scan-ref }}
+          severity: ${{ inputs.severity }}
+          exit-code: "1"
+          trivyignores: ${{ steps.inputs.outputs.ignore-file }}
+          hide-progress: true

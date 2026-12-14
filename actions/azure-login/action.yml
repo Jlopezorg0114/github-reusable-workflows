@@ -1,0 +1,66 @@
+# Composite action: sign in to Azure with OIDC. No passwords, no secrets.
+#
+# How it works: GitHub gives the job a short-lived token that says "I am
+# repo X, environment Y". Azure trusts that token because of a "federated
+# credential" on an app registration (set up in Section 5), and gives back a
+# short-lived Azure token. Nothing permanent is stored in GitHub.
+#
+# The job MUST have:   permissions: id-token: write
+#
+# Besides "az", this also sets the ARM_* variables that Terraform's azurerm
+# provider and backend read, so terraform/terragrunt sign in the same way.
+
+name: Azure login (OIDC)
+description: Signs in to Azure with GitHub OIDC (federated credentials) and configures Terraform to do the same.
+
+inputs:
+  client-id:
+    description: Application (client) ID of the app registration GitHub signs in as. Not a secret.
+    required: true
+  tenant-id:
+    description: Microsoft Entra tenant ID. Not a secret.
+    required: true
+  subscription-id:
+    description: Azure subscription ID to work in. Not a secret.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the IDs look like GUIDs
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        TENANT_ID: ${{ inputs.tenant-id }}
+        SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
+      run: |
+        set -euo pipefail
+        guid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        for pair in "client-id=$CLIENT_ID" "tenant-id=$TENANT_ID" "subscription-id=$SUBSCRIPTION_ID"; do
+          if [[ ! "${pair#*=}" =~ $guid ]]; then
+            echo "::error::${pair%%=*} is empty or not a GUID. Set the AZURE_* variables (Section 5)."
+            exit 1
+          fi
+        done
+
+    - name: Sign in to Azure (az CLI)
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        tenant-id: ${{ inputs.tenant-id }}
+        subscription-id: ${{ inputs.subscription-id }}
+
+    - name: Configure Terraform's Azure sign-in (OIDC)
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        TENANT_ID: ${{ inputs.tenant-id }}
+        SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
+      run: |
+        {
+          echo "ARM_CLIENT_ID=$CLIENT_ID"
+          echo "ARM_TENANT_ID=$TENANT_ID"
+          echo "ARM_SUBSCRIPTION_ID=$SUBSCRIPTION_ID"
+          echo "ARM_USE_OIDC=true"
+        } >> "$GITHUB_ENV"
+        az account show --query "{subscription:name, tenant:tenantId}" -o table

@@ -1,3 +1,124 @@
 # github-reusable-workflows
 
-Shared GitHub Actions workflows (Terraform plan/apply, Docker build, deploy) called by the other repos in this org.
+[![CI](https://github.com/Jlopezorg0114/github-reusable-workflows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jlopezorg0114/github-reusable-workflows/actions/workflows/ci.yml)
+
+Shared CI/CD building blocks for the other repositories in this project
+(`terraform-azure-modules`, `terraform-azure-live`, `python-demo-app`).
+They call these instead of copying the same steps, so a fix or upgrade made
+here reaches every repo through a new release.
+
+## Three kinds of GitHub Actions automation
+
+| | Regular workflow | Reusable workflow | Composite action |
+|---|---|---|---|
+| What it is | A pipeline with its own triggers | A set of **jobs** another workflow calls | A bundle of **steps** |
+| Lives in | `.github/workflows/*.yml` | `.github/workflows/*.yml` with `on: workflow_call` | `<folder>/action.yml` with `runs: using: composite` |
+| Starts on | push, pull request, schedule, button... | Only when called | Only as a step in a job |
+| Used with | (runs by itself) | `jobs.<id>.uses:` | `steps[*].uses:` |
+| Has its own runner/VM | Yes | Yes, each of its jobs | No, it runs inside the caller's job |
+| Can use environments, approvals, secrets | Yes | Yes | Only what the job gives it |
+| Good for | A repo's own pipeline | A whole stage (plan, test, deploy) | A repeated small task (install a tool, sign in) |
+
+In this repo, the **reusable workflows** are the stages, and they are built
+from the **composite actions**. `ci.yml` is a **regular workflow** that tests
+everything here.
+
+## Catalog
+
+### Composite actions (`actions/`)
+
+| Action | Does |
+|---|---|
+| `setup-terraform` | Installs an exact Terraform version (default 1.17.3) |
+| `setup-terragrunt` | Downloads Terragrunt (default v1.2.4) and **verifies its SHA-256 checksum** |
+| `azure-login` | Signs in to Azure with **OIDC** (no secrets) and sets `ARM_*` for Terraform |
+| `docker-build` | Builds an image locally (never pushes), tagged with the commit SHA |
+| `docker-scan` | Trivy vulnerability scan; HIGH/CRITICAL fail |
+| `docker-publish` | Pushes to Azure Container Registry; outputs the image **digest** |
+
+### Reusable workflows (`.github/workflows/`)
+
+| Workflow | Does | Signs in to Azure |
+|---|---|---|
+| `terraform-validate.yml` | `fmt -check`, then `validate` + `test` per module (parallel) | No |
+| `terraform-lint.yml` | TFLint with the caller's config | No |
+| `iac-security-scan.yml` | Trivy config scan of Terraform/Docker/Kubernetes files | No |
+| `terragrunt-plan.yml` | `terragrunt run --all plan` in an environment or a single unit | Yes (OIDC) |
+| `terragrunt-apply.yml` | `terragrunt run --all apply`, in dependency order, one at a time per environment | Yes (OIDC) |
+| `python-test.yml` | Installs requirements, runs pytest | No |
+| `docker-build-scan.yml` | Build + scan; optionally saves the scanned image as an artifact | No |
+| `docker-publish.yml` | Pushes that scanned image (no rebuild) to ACR | Yes (OIDC) |
+| `k8s-deploy.yml` | Server-side dry run, `kubectl apply`, set image by digest, wait for rollout | Yes (OIDC) |
+
+Brief requirements map: Terraform/Terragrunt installation = `setup-terraform`,
+`setup-terragrunt`; Azure authentication = `azure-login`; Docker build / scan /
+publish = `docker-build`, `docker-scan`, `docker-publish` (and their two
+workflows); the rest are the workflows of the same name.
+
+## How to use
+
+Always pin a **release tag** (or a commit SHA), never `main`:
+
+```yaml
+jobs:
+  validate:
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v1.0.0
+    with:
+      modules-path: modules
+
+  plan-dev:
+    permissions:
+      contents: read
+      id-token: write # Needed for the OIDC sign-in
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v1.0.0
+    with:
+      environment: dev
+      working-directory: dev/network/vnet
+```
+
+A composite action on its own:
+
+```yaml
+steps:
+  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v1.0.0
+```
+
+### Azure sign-in contract
+
+Workflows that sign in read three **variables** (not secrets; they are IDs,
+not passwords) from the GitHub **environment** they run in (or the repo):
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. The Azure
+app registration trusts GitHub through **federated credentials**, so no
+password or client secret exists anywhere. Set up in Section 5.
+
+### How the workflows find their composite actions
+
+A reusable workflow runs in the **caller's** repository, so `./actions/...`
+would look in the wrong repo. Each job checks out this repository at
+`job.workflow_repository` + `job.workflow_sha` (the exact commit of the
+workflow version the caller pinned) into `.reusable/`, and the caller's code
+into `src/`. So `@v1.0.0` of a workflow always uses `v1.0.0` of the actions.
+
+## Versioning
+
+- Releases follow **semantic versioning**: `vMAJOR.MINOR.PATCH`.
+  - PATCH (`v1.0.1`): fixes, no change for callers.
+  - MINOR (`v1.1.0`): new optional inputs or new workflows.
+  - MAJOR (`v2.0.0`): a breaking change (renamed/removed input, new requirement).
+- Each release is an annotated git tag plus a GitHub release with notes; see `CHANGELOG.md`.
+- Tags are never moved or reused. Callers upgrade on purpose by changing the tag.
+
+## Security
+
+- Every third-party action is pinned to a full commit SHA (with the version in a comment).
+- `permissions` are minimal: `contents: read`, plus `id-token: write` only where Azure sign-in is needed.
+- Inputs reach shell scripts only through `env:` (never pasted into scripts), and are validated (paths stay inside the repo, names match allowed patterns).
+- `persist-credentials: false` on every checkout.
+- Downloaded tools (Terragrunt, actionlint) are verified against published checksums.
+
+## Testing
+
+`ci.yml` runs on every pull request: actionlint on every workflow, and each
+Azure-free workflow called against `tests/fixtures/`. The Azure workflows are
+syntax-checked only until OIDC exists (Section 5); they are exercised for
+real by `terraform-azure-live` and `python-demo-app`.

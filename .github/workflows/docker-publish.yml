@@ -1,0 +1,97 @@
+# Reusable workflow: push a scanned image (from docker-build-scan.yml, in the
+# same workflow run) to Azure Container Registry. Signs in with OIDC.
+# The environment's identity needs the "AcrPush" role on the registry.
+#
+#   jobs:
+#     build:
+#       uses: .../docker-build-scan.yml@v1.0.0
+#       with: { image-name: python-demo-app, save-artifact: true }
+#     publish:
+#       needs: build
+#       uses: .../docker-publish.yml@v1.0.0
+#       with:
+#         environment: dev
+#         artifact-name: ${{ needs.build.outputs.artifact-name }}
+#         image-ref: ${{ needs.build.outputs.image-ref }}
+#         registry-name: acrlopezdeveus2
+#         repository: python-demo-app
+
+name: Docker publish
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (its AZURE_* variables are used to sign in).
+        type: string
+        required: true
+      artifact-name:
+        description: The image artifact saved by docker-build-scan.yml.
+        type: string
+        required: true
+      image-ref:
+        description: The image reference inside the artifact, "<name>:<tag>".
+        type: string
+        required: true
+      registry-name:
+        description: ACR name, e.g. "acrlopezdeveus2".
+        type: string
+        required: true
+      repository:
+        description: Repository name inside the registry.
+        type: string
+        required: true
+      tags:
+        description: Space-separated tags to push. Empty means the commit SHA.
+        type: string
+        default: ""
+    outputs:
+      image:
+        description: The pushed image pinned by digest. Deploy this.
+        value: ${{ jobs.publish.outputs.image }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to ACR (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Download the scanned image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/image
+
+      - name: Load it into Docker
+        run: gunzip -c "$RUNNER_TEMP/image/image.tar.gz" | docker load
+
+      - name: Sign in to Azure (OIDC)
+        uses: ./.reusable/actions/azure-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push
+        id: push
+        uses: ./.reusable/actions/docker-publish
+        with:
+          image-ref: ${{ inputs.image-ref }}
+          registry-name: ${{ inputs.registry-name }}
+          repository: ${{ inputs.repository }}
+          tags: ${{ inputs.tags }}

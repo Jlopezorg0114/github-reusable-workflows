@@ -1,0 +1,31 @@
+# Composite action: install an exact Terraform version.
+#
+# A composite action is a small bundle of STEPS that runs inside the job that
+# uses it (it is not a separate job). Use it from any workflow:
+#   - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terraform@v1.0.0
+#     with:
+#       version: "1.17.3"
+
+name: Set up Terraform
+description: Installs an exact Terraform version, without HashiCorp's output wrapper.
+
+inputs:
+  version:
+    description: Terraform version to install, e.g. "1.17.3".
+    required: false
+    default: "1.17.3"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Terraform ${{ inputs.version }}
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ inputs.version }}
+        # The wrapper changes terraform's output and exit codes; turn it off
+        # so scripts see exactly what terraform prints.
+        terraform_wrapper: false
+
+    - name: Show the installed version
+      shell: bash
+      run: terraform version

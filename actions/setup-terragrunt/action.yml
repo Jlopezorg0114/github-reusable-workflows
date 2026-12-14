@@ -1,0 +1,55 @@
+# Composite action: install an exact Terragrunt version, VERIFIED.
+#
+# Downloads the official binary from Gruntwork's GitHub release and checks it
+# against the release's SHA256SUMS file, so a corrupted or tampered download
+# fails instead of running. Linux x64 runners only (GitHub's ubuntu-latest).
+#   - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v1.0.0
+#     with:
+#       version: v1.2.4
+
+name: Set up Terragrunt
+description: Installs an exact Terragrunt version and verifies its SHA-256 checksum.
+
+inputs:
+  version:
+    description: Terragrunt version to install, with the leading "v", e.g. "v1.2.4".
+    required: false
+    default: "v1.2.4"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Terragrunt ${{ inputs.version }}
+      shell: bash
+      env:
+        # Inputs are passed through env, never pasted into the script, so a
+        # strange value can't inject shell commands.
+        VERSION: ${{ inputs.version }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS_NAME" != "Linux" || "$RUNNER_ARCH_NAME" != "X64" ]]; then
+          echo "::error::setup-terragrunt supports Linux X64 runners only (got $RUNNER_OS_NAME $RUNNER_ARCH_NAME)."
+          exit 1
+        fi
+        if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::version must look like v1.2.4 (got '$VERSION')."
+          exit 1
+        fi
+
+        dir="$RUNNER_TEMP/terragrunt-bin"
+        mkdir -p "$dir"
+        cd "$dir"
+        base="https://github.com/gruntwork-io/terragrunt/releases/download/$VERSION"
+        curl -fsSL --retry 3 -o terragrunt_linux_amd64 "$base/terragrunt_linux_amd64"
+        curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
+
+        # Keep only our file's line, then check it. Fails on any mismatch.
+        grep ' terragrunt_linux_amd64$' SHA256SUMS | sha256sum --check --strict -
+
+        mv terragrunt_linux_amd64 terragrunt
+        chmod +x terragrunt
+        rm SHA256SUMS
+        echo "$dir" >> "$GITHUB_PATH"   # Later steps can run "terragrunt"
+        ./terragrunt --version

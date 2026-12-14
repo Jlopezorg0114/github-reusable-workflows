@@ -1,0 +1,67 @@
+# Composite action: push a local image to Azure Container Registry (ACR).
+#
+# Sign in to Azure FIRST (azure-login action). "az acr login" then uses that
+# sign-in: no registry password is ever used. The identity needs the
+# "AcrPush" role on the registry.
+
+name: Docker publish to ACR
+description: Tags and pushes a local Docker image to Azure Container Registry, and outputs its digest reference.
+
+inputs:
+  image-ref:
+    description: The local image to push, e.g. "python-demo-app:<sha>".
+    required: true
+  registry-name:
+    description: ACR name (not the full URL), e.g. "acrlopezdeveus2".
+    required: true
+  repository:
+    description: Repository name inside the registry, e.g. "python-demo-app".
+    required: true
+  tags:
+    description: Space-separated tags to push, e.g. "<sha> latest". Empty means the commit SHA only.
+    required: false
+    default: ""
+
+outputs:
+  image:
+    description: The pushed image pinned by digest, "<login-server>/<repository>@sha256:...". Deploy THIS, not a tag.
+    value: ${{ steps.push.outputs.image }}
+
+runs:
+  using: composite
+  steps:
+    - name: Push to ACR
+      id: push
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+        REGISTRY: ${{ inputs.registry-name }}
+        REPOSITORY: ${{ inputs.repository }}
+        TAGS: ${{ inputs.tags != '' && inputs.tags || github.sha }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$REGISTRY" =~ ^[A-Za-z0-9]{5,50}$ ]]; then
+          echo "::error::registry-name must be the ACR name, 5-50 letters/digits (got '$REGISTRY')."
+          exit 1
+        fi
+        if [[ ! "$REPOSITORY" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]]; then
+          echo "::error::repository must be lowercase (got '$REPOSITORY')."
+          exit 1
+        fi
+
+        az acr login --name "$REGISTRY"
+        server=$(az acr show --name "$REGISTRY" --query loginServer -o tsv)
+
+        for tag in $TAGS; do
+          if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::'$tag' is not a valid Docker tag."
+            exit 1
+          fi
+          docker tag "$IMAGE_REF" "$server/$REPOSITORY:$tag"
+          docker push "$server/$REPOSITORY:$tag"
+        done
+
+        # The digest (sha256:...) identifies the exact image; a tag can be moved.
+        digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$server/$REPOSITORY:${TAGS%% *}")
+        echo "image=$digest" >> "$GITHUB_OUTPUT"
+        echo "Published: $digest" >> "$GITHUB_STEP_SUMMARY"
