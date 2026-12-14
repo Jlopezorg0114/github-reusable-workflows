@@ -1,0 +1,9 @@
+# actionlint settings.
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      # job.workflow_repository and job.workflow_sha are real GitHub contexts
+      # (the reusable workflow's own repo and commit), proven by a probe run
+      # and by this repo's CI, but newer than actionlint 1.7.12's built-in
+      # list. ONLY these two property names are ignored.
+      - 'property "workflow_(repository|sha)" is not defined in object type'
