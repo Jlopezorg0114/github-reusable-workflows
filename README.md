@@ -85,9 +85,11 @@ steps:
 
 ### Azure sign-in contract
 
-Workflows that sign in read three **variables** (not secrets; they are IDs,
-not passwords) from the GitHub **environment** they run in (or the repo):
-`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. The Azure
+Workflows that sign in read `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+`AZURE_SUBSCRIPTION_ID` from the GitHub **environment** they run in (or the
+repo). They are IDs, not passwords, so either **secrets** or **variables**
+work; secrets are read first. In a **public** repo, store them as secrets:
+anyone can read the workflow logs, and only secrets are blanked out (`***`). The Azure
 app registration trusts GitHub through **federated credentials**, so no
 password or client secret exists anywhere. Set up in Section 5.
 
