@@ -19,13 +19,17 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: GitHub environment to run in, e.g. "dev" or "prod". Its variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are used to sign in, and its protection rules (e.g. required reviewers) apply.
+        description: Environment, e.g. "dev" or "prod". It is BOTH the GitHub environment (its AZURE_* secrets sign in, its protection rules such as required reviewers apply) AND the top-level folder Terragrunt runs in.
         type: string
         required: true
-      working-directory:
-        description: Folder to run in, relative to the repo root. An environment folder ("dev") runs every unit in it, in dependency order; a unit folder ("dev/network/vnet") runs just that unit.
+      directory:
+        description: Folder INSIDE the environment folder, e.g. "network/vnet" (runs dev/network/vnet), or "." for the whole environment. Checked by the validate-terragrunt-target action.
         type: string
-        required: true
+        default: "."
+      main-only-environments:
+        description: Space-separated environments that may only run from the main branch.
+        type: string
+        default: prod
       terraform-version:
         description: Terraform version.
         type: string
@@ -43,7 +47,7 @@ permissions:
 
 jobs:
   apply:
-    name: Apply (${{ inputs.environment }}, ${{ inputs.working-directory }})
+    name: Apply (${{ inputs.environment }}/${{ inputs.directory }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: ${{ inputs.environment }}
@@ -68,21 +72,15 @@ jobs:
           path: .reusable
           persist-credentials: false
 
-      # Refuse anything outside the repo, and folders without Terragrunt
-      # config, BEFORE signing in to Azure.
-      - name: Check the working directory
-        env:
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$WORKING_DIRECTORY" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ || "$WORKING_DIRECTORY" == *..* ]]; then
-            echo "::error::working-directory '$WORKING_DIRECTORY' must be a plain relative path like dev/network/vnet."
-            exit 1
-          fi
-          if ! find "src/$WORKING_DIRECTORY" -name terragrunt.hcl -not -path '*/.terragrunt-cache/*' 2>/dev/null | grep -q .; then
-            echo "::error::'$WORKING_DIRECTORY' has no Terragrunt units (no terragrunt.hcl inside)."
-            exit 1
-          fi
+      # Check environment, branch and directory BEFORE signing in to Azure.
+      - name: Validate the target
+        id: target
+        uses: ./.reusable/actions/validate-terragrunt-target
+        with:
+          environment: ${{ inputs.environment }}
+          directory: ${{ inputs.directory }}
+          main-only-environments: ${{ inputs.main-only-environments }}
+          root: src
 
       - name: Install Terraform
         uses: ./.reusable/actions/setup-terraform
@@ -103,7 +101,7 @@ jobs:
 
       - name: terragrunt apply
         env:
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          WORKING_DIRECTORY: ${{ steps.target.outputs.working-directory }}
         run: |
           set -euo pipefail
           terragrunt run --all --working-dir "src/$WORKING_DIRECTORY" --no-color -- apply -input=false -auto-approve 2>&1 | tee "$RUNNER_TEMP/apply.log"
@@ -111,7 +109,7 @@ jobs:
       - name: Apply summary
         if: always()
         env:
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          WORKING_DIRECTORY: ${{ steps.target.outputs.working-directory }}
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           {

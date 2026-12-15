@@ -109,6 +109,104 @@ jobs:
           terraform version
           terragrunt --version
 
+  # validate-terragrunt-target: good inputs must pass, bad inputs must fail.
+  validate-target:
+    name: validate-terragrunt-target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Good: dev + network/vnet"
+        id: good1
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: network/vnet
+          root: tests/fixtures/terragrunt
+
+      - name: "Good: dev + whole environment"
+        id: good2
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: "./"
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: directory names the other environment"
+        id: bad1
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: prod/resource-group
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: path escape"
+        id: bad2
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: ../prod
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: folder does not exist"
+        id: bad3
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: network/nope
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: folder without units"
+        id: bad4
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: empty-folder
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: shell characters"
+        id: bad5
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: "network;ls"
+          root: tests/fixtures/terragrunt
+
+      # prod is main-only: it must FAIL on pull requests and PASS on main.
+      - name: "prod (main-only rule)"
+        id: prodcheck
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: prod
+          directory: resource-group
+          root: tests/fixtures/terragrunt
+
+      - name: Check every result
+        env:
+          GOOD1: ${{ steps.good1.outputs.working-directory }}
+          GOOD2: ${{ steps.good2.outputs.working-directory }}
+          BAD: ${{ steps.bad1.outcome }} ${{ steps.bad2.outcome }} ${{ steps.bad3.outcome }} ${{ steps.bad4.outcome }} ${{ steps.bad5.outcome }}
+          PROD: ${{ steps.prodcheck.outcome }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$GOOD1" == "dev/network/vnet" ]] || { echo "::error::good1 gave '$GOOD1'"; exit 1; }
+          [[ "$GOOD2" == "dev" ]] || { echo "::error::good2 gave '$GOOD2'"; exit 1; }
+          for o in $BAD; do [[ "$o" == "failure" ]] || { echo "::error::a bad input was accepted ($BAD)"; exit 1; }; done
+          if [[ "$REF" == "refs/heads/main" ]]; then want=success; else want=failure; fi
+          [[ "$PROD" == "$want" ]] || { echo "::error::prod on $REF: expected $want, got $PROD"; exit 1; }
+          echo "All validation cases behaved correctly."
+
   # The docker-build-scan output and artifact really exist.
   check-docker-artifact:
     name: Check the saved image artifact
@@ -142,6 +240,7 @@ jobs:
       - python-test
       - docker-build-scan
       - setup-actions
+      - validate-target
       - check-docker-artifact
     runs-on: ubuntu-latest
     timeout-minutes: 5
