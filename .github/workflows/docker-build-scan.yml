@@ -1,0 +1,108 @@
+# Reusable workflow: build a Docker image and scan it for vulnerabilities.
+# Nothing is pushed. If "save-artifact" is true and the scan PASSED, the
+# image is saved as a workflow artifact so docker-publish.yml (in the same
+# run) can push exactly this image, without rebuilding it.
+
+name: Docker build and scan
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: Image name, lowercase, e.g. "python-demo-app".
+        type: string
+        required: true
+      context:
+        description: Build context folder, relative to the repo root.
+        type: string
+        default: "."
+      dockerfile:
+        description: Dockerfile path. Empty means <context>/Dockerfile.
+        type: string
+        default: ""
+      tag:
+        description: Image tag. Empty means the commit SHA.
+        type: string
+        default: ""
+      severity:
+        description: Vulnerability severities that fail the scan.
+        type: string
+        default: HIGH,CRITICAL
+      trivyignores:
+        description: Optional Trivy ignore file, relative to the repo root.
+        type: string
+        default: ""
+      save-artifact:
+        description: Save the scanned image as an artifact, for docker-publish.yml.
+        type: boolean
+        default: false
+    outputs:
+      image-ref:
+        description: The built image, "<image-name>:<tag>".
+        value: ${{ jobs.build-scan.outputs.image-ref }}
+      artifact-name:
+        description: Name of the saved image artifact (empty if not saved).
+        value: ${{ jobs.build-scan.outputs.artifact-name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-scan:
+    name: Build & scan (${{ inputs.image-name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image-ref: ${{ steps.build.outputs.image-ref }}
+      artifact-name: ${{ steps.save.outputs.artifact-name }}
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Build
+        id: build
+        uses: ./.reusable/actions/docker-build
+        with:
+          context: src/${{ inputs.context }}
+          dockerfile: ${{ inputs.dockerfile != '' && format('src/{0}', inputs.dockerfile) || '' }}
+          image-name: ${{ inputs.image-name }}
+          tag: ${{ inputs.tag }}
+
+      - name: Scan
+        uses: ./.reusable/actions/docker-scan
+        with:
+          image-ref: ${{ steps.build.outputs.image-ref }}
+          severity: ${{ inputs.severity }}
+          trivyignores: ${{ inputs.trivyignores != '' && format('src/{0}', inputs.trivyignores) || '' }}
+
+      # Only reached if the scan passed.
+      - name: Save the image to a file
+        id: save
+        if: inputs.save-artifact
+        env:
+          IMAGE_REF: ${{ steps.build.outputs.image-ref }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          set -euo pipefail
+          docker save "$IMAGE_REF" | gzip > "$RUNNER_TEMP/image.tar.gz"
+          echo "artifact-name=image-${IMAGE_NAME//\//-}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the image artifact
+        if: inputs.save-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.save.outputs.artifact-name }}
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1 # Only needed until docker-publish runs
+          if-no-files-found: error

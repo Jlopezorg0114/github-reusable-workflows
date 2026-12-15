@@ -1,0 +1,62 @@
+# Reusable workflow: test a Python application with pytest.
+# Installs requirements.txt and requirements-dev.txt (if present) from the
+# app folder, then runs the tests. Nothing signs in anywhere.
+
+name: Python test
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: The app folder, relative to the repo root.
+        type: string
+        default: "."
+      python-version:
+        description: Python version.
+        type: string
+        default: "3.13"
+      pytest-args:
+        description: Extra arguments for pytest, e.g. "-k health".
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          for f in requirements.txt requirements-dev.txt; do
+            if [[ -f "$f" ]]; then
+              echo "Installing $f"
+              python -m pip install -r "$f"
+            fi
+          done
+
+      - name: pytest
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          # $PYTEST_ARGS is split into words on purpose (several arguments).
+          # shellcheck disable=SC2086
+          python -m pytest -v $PYTEST_ARGS

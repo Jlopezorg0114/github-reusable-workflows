@@ -1,0 +1,65 @@
+# Reusable workflow: lint Terraform code with TFLint (mistakes and bad
+# practices that "terraform validate" misses). Rules come from the caller's
+# TFLint config file. Nothing signs in to Azure.
+
+name: Terraform lint
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Folder to lint (recursively), relative to the repo root.
+        type: string
+        default: "."
+      config-file:
+        description: TFLint config file, relative to the repo root.
+        type: string
+        default: .tflint.hcl
+      tflint-version:
+        description: TFLint version.
+        type: string
+        default: v0.66.0
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (TFLint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          CONFIG_FILE: ${{ inputs.config-file }}
+        run: |
+          set -euo pipefail
+          for p in "$WORKING_DIRECTORY" "$CONFIG_FILE"; do
+            if [[ "$p" == /* || "$p" == *..* || ! -e "$p" ]]; then
+              echo "::error::'$p' must exist inside the repository."
+              exit 1
+            fi
+          done
+
+      - name: Install TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ inputs.tflint-version }}
+
+      - name: tflint --init (download rule plugins)
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # Only avoids download rate limits
+          CONFIG_FILE: ${{ inputs.config-file }}
+        run: tflint --init --config "$GITHUB_WORKSPACE/$CONFIG_FILE"
+
+      - name: tflint
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CONFIG_FILE: ${{ inputs.config-file }}
+        run: tflint --recursive --config "$GITHUB_WORKSPACE/$CONFIG_FILE" --format compact

@@ -1,0 +1,143 @@
+# Reusable workflow: deploy an application to AKS.
+#
+# Signs in with OIDC, gets the cluster's credentials (Entra ID sign-in via
+# kubelogin; local accounts are disabled), applies the Kubernetes manifests,
+# sets the image to the exact digest that was published, and waits for the
+# rollout to finish. If the rollout fails, the job fails.
+# The environment's identity needs a Kubernetes RBAC role on the cluster
+# (e.g. "Azure Kubernetes Service RBAC Writer" on the namespace).
+
+name: Kubernetes deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (its AZURE_* variables are used to sign in).
+        type: string
+        required: true
+      resource-group:
+        description: Resource group of the AKS cluster.
+        type: string
+        required: true
+      cluster-name:
+        description: AKS cluster name.
+        type: string
+        required: true
+      namespace:
+        description: Kubernetes namespace to deploy into.
+        type: string
+        required: true
+      manifests-path:
+        description: Folder of Kubernetes YAML manifests, relative to the repo root.
+        type: string
+        required: true
+      deployment:
+        description: Name of the Deployment whose image is updated.
+        type: string
+        required: true
+      container:
+        description: Name of the container inside that Deployment.
+        type: string
+        required: true
+      image:
+        description: Full image to run, ideally pinned by digest (from docker-publish.yml).
+        type: string
+        required: true
+      rollout-timeout:
+        description: How long to wait for the rollout, e.g. "5m".
+        type: string
+        default: 5m
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Deploy to AKS (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: k8s-deploy-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Check the inputs
+        env:
+          MANIFESTS_PATH: ${{ inputs.manifests-path }}
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          CONTAINER: ${{ inputs.container }}
+        run: |
+          set -euo pipefail
+          if [[ "$MANIFESTS_PATH" == /* || "$MANIFESTS_PATH" == *..* || ! -d "src/$MANIFESTS_PATH" ]]; then
+            echo "::error::manifests-path '$MANIFESTS_PATH' must be a folder inside the repository."
+            exit 1
+          fi
+          dns='^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'   # Kubernetes name rules
+          for v in "$NAMESPACE" "$DEPLOYMENT" "$CONTAINER"; do
+            [[ "$v" =~ $dns ]] || { echo "::error::'$v' is not a valid Kubernetes name."; exit 1; }
+          done
+
+      - name: Sign in to Azure (OIDC)
+        uses: ./.reusable/actions/azure-login
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+
+      - name: Install kubelogin
+        uses: azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+
+      - name: Get cluster credentials
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource-group }}
+          CLUSTER_NAME: ${{ inputs.cluster-name }}
+        run: |
+          set -euo pipefail
+          az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$CLUSTER_NAME" --overwrite-existing
+          # Use the Azure CLI sign-in (from the OIDC login) for kubectl.
+          kubelogin convert-kubeconfig -l azurecli
+
+      - name: Check the manifests against the cluster (server-side dry run)
+        env:
+          MANIFESTS_PATH: ${{ inputs.manifests-path }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: kubectl apply --dry-run=server -n "$NAMESPACE" -f "src/$MANIFESTS_PATH"
+
+      - name: Apply the manifests and set the image
+        env:
+          MANIFESTS_PATH: ${{ inputs.manifests-path }}
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          CONTAINER: ${{ inputs.container }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          set -euo pipefail
+          kubectl apply -n "$NAMESPACE" -f "src/$MANIFESTS_PATH"
+          kubectl set image -n "$NAMESPACE" "deployment/$DEPLOYMENT" "$CONTAINER=$IMAGE"
+
+      - name: Wait for the rollout
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
+        run: kubectl rollout status -n "$NAMESPACE" "deployment/$DEPLOYMENT" --timeout "$ROLLOUT_TIMEOUT"

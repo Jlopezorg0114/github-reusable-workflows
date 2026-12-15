@@ -1,0 +1,62 @@
+# Composite action: build a Docker image into the runner's local Docker.
+# Nothing is pushed anywhere; scan it next (docker-scan), then publish it
+# (docker-publish) only if the scan passed.
+
+name: Docker build
+description: Builds a Docker image locally (not pushed) and outputs its reference.
+
+inputs:
+  context:
+    description: Build context folder, relative to the workspace.
+    required: false
+    default: "."
+  dockerfile:
+    description: Path to the Dockerfile. Empty means <context>/Dockerfile.
+    required: false
+    default: ""
+  image-name:
+    description: Image name, lowercase, e.g. "python-demo-app".
+    required: true
+  tag:
+    description: Image tag. Empty means the commit SHA, so every build is traceable to its code.
+    required: false
+    default: ""
+
+outputs:
+  image-ref:
+    description: The built image, "<image-name>:<tag>".
+    value: ${{ steps.ref.outputs.image-ref }}
+
+runs:
+  using: composite
+  steps:
+    - name: Work out the image reference
+      id: ref
+      shell: bash
+      env:
+        IMAGE_NAME: ${{ inputs.image-name }}
+        TAG: ${{ inputs.tag != '' && inputs.tag || github.sha }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]]; then
+          echo "::error::image-name must be lowercase letters, digits, and . _ - / separators (got '$IMAGE_NAME')."
+          exit 1
+        fi
+        if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+          echo "::error::tag is not a valid Docker tag (got '$TAG')."
+          exit 1
+        fi
+        echo "image-ref=$IMAGE_NAME:$TAG" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build ${{ steps.ref.outputs.image-ref }}
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile != '' && inputs.dockerfile || format('{0}/Dockerfile', inputs.context) }}
+        tags: ${{ steps.ref.outputs.image-ref }}
+        load: true    # Put the image in local Docker, so it can be scanned
+        push: false   # Never push from here
+        provenance: false
