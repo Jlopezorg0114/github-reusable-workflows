@@ -1,0 +1,99 @@
+# Composite action: check WHERE Terragrunt is about to run, before anything
+# signs in to Azure. Used by terragrunt-plan.yml and terragrunt-apply.yml.
+#
+# The directory is always RELATIVE TO THE ENVIRONMENT folder:
+#   environment "dev" + directory "network/vnet" -> dev/network/vnet
+# so a dev folder can never be run with prod's settings, or the other way.
+#
+# Refuses:
+#   - an environment that isn't a plain name, or has no folder
+#   - a directory starting with an environment name ("prod/...")
+#   - "..", absolute paths, characters other than a-z 0-9 _ . - /
+#   - folders that don't exist or contain no terragrunt.hcl
+#   - "main-only" environments (default: prod) on any branch except main
+
+name: Validate Terragrunt target
+description: Checks the environment, branch and directory for a Terragrunt run, and outputs the folder to run in.
+
+inputs:
+  environment:
+    description: Environment name; also the name of its top-level folder, e.g. "dev".
+    required: true
+  directory:
+    description: Folder inside the environment ("network/vnet"), or "." for the whole environment.
+    required: false
+    default: "."
+  main-only-environments:
+    description: Space-separated environments that may only run from the main branch.
+    required: false
+    default: "prod"
+  root:
+    description: Where the repository is checked out, relative to the workspace.
+    required: false
+    default: "."
+
+outputs:
+  working-directory:
+    description: The folder to run Terragrunt in, relative to the repository root, e.g. "dev/network/vnet".
+    value: ${{ steps.check.outputs.working-directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check environment, branch and directory
+      id: check
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        DIRECTORY: ${{ inputs.directory }}
+        MAIN_ONLY: ${{ inputs.main-only-environments }}
+        ROOT: ${{ inputs.root }}
+        REF: ${{ github.ref }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+
+        # Environment: a plain lowercase name.
+        [[ "$ENVIRONMENT" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "Environment '$ENVIRONMENT' is not a valid name."
+
+        # Some environments (prod) only from main.
+        for e in $MAIN_ONLY; do
+          if [[ "$ENVIRONMENT" == "$e" && "$REF" != "refs/heads/main" ]]; then
+            fail "$ENVIRONMENT can only be deployed from the main branch (you chose '$REF_NAME')."
+          fi
+        done
+
+        # Tidy the directory: strip spaces, leading "./" and trailing "/".
+        dir="$(echo "$DIRECTORY" | xargs)"
+        dir="${dir#./}"
+        dir="${dir%/}"
+        [[ -z "$dir" ]] && dir="."
+
+        if [[ "$dir" != "." ]]; then
+          [[ "$dir" =~ ^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$ ]] || fail "Directory '$dir' has characters that aren't allowed (use a-z 0-9 _ . - /)."
+          [[ "$dir" != *..* ]] || fail "Directory '$dir' may not contain '..'."
+          # "prod/..." while dev is selected usually means the wrong environment.
+          first="${dir%%/*}"
+          if [[ -d "$ROOT/$first" && -f "$ROOT/$first/env.hcl" ]]; then
+            fail "Directory '$dir' starts with the environment folder '$first'. Choose the environment in the Environment box and give only the folder inside it, e.g. 'network/vnet'."
+          fi
+        fi
+
+        [[ -d "$ROOT/$ENVIRONMENT" ]] || fail "There is no '$ENVIRONMENT' environment folder on branch '$REF_NAME'."
+        target="$ENVIRONMENT"
+        [[ "$dir" != "." ]] && target="$ENVIRONMENT/$dir"
+        [[ -d "$ROOT/$target" ]] || fail "'$target' does not exist on branch '$REF_NAME'."
+
+        units=$(cd "$ROOT" && find "$target" -name terragrunt.hcl -not -path '*/.terragrunt-cache/*' | sed 's|/terragrunt.hcl$||' | sort)
+        [[ -n "$units" ]] || fail "'$target' contains no Terragrunt units."
+        count=$(echo "$units" | wc -l | xargs)
+
+        echo "working-directory=$target" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Target: $target (branch $REF_NAME), $count unit(s)"
+          echo '```'
+          echo "$units"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "OK: $target ($count units) from $REF_NAME"

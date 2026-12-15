@@ -32,6 +32,7 @@ everything here.
 | `setup-terraform` | Installs an exact Terraform version (default 1.17.3) |
 | `setup-terragrunt` | Downloads Terragrunt (default v1.2.4) and **verifies its SHA-256 checksum** |
 | `azure-login` | Signs in to Azure with **OIDC** (no secrets) and sets `ARM_*` for Terraform |
+| `validate-terragrunt-target` | Checks environment, branch and directory before a Terragrunt run (prod only from `main`, no `..`, folder must contain units) |
 | `docker-build` | Builds an image locally (never pushes), tagged with the commit SHA |
 | `docker-scan` | Trivy vulnerability scan; HIGH/CRITICAL fail |
 | `docker-publish` | Pushes to Azure Container Registry; outputs the image **digest** |
@@ -43,8 +44,8 @@ everything here.
 | `terraform-validate.yml` | `fmt -check`, then `validate` + `test` per module (parallel) | No |
 | `terraform-lint.yml` | TFLint with the caller's config | No |
 | `iac-security-scan.yml` | Trivy config scan of Terraform/Docker/Kubernetes files | No |
-| `terragrunt-plan.yml` | `terragrunt run --all plan` in an environment or a single unit | Yes (OIDC) |
-| `terragrunt-apply.yml` | `terragrunt run --all apply`, in dependency order, one at a time per environment | Yes (OIDC) |
+| `terragrunt-plan.yml` | Validates the target, then `terragrunt run --all plan` in an environment or a folder inside it | Yes (OIDC) |
+| `terragrunt-apply.yml` | Validates the target, then `terragrunt run --all apply`, in dependency order, one at a time per environment | Yes (OIDC) |
 | `python-test.yml` | Installs requirements, runs pytest | No |
 | `docker-build-scan.yml` | Build + scan; optionally saves the scanned image as an artifact | No |
 | `docker-publish.yml` | Pushes that scanned image (no rebuild) to ACR | Yes (OIDC) |
@@ -62,7 +63,7 @@ Always pin a **release tag** (or a commit SHA), never `main`:
 ```yaml
 jobs:
   validate:
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v1.0.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v2.0.0
     with:
       modules-path: modules
 
@@ -70,17 +71,17 @@ jobs:
     permissions:
       contents: read
       id-token: write # Needed for the OIDC sign-in
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v1.0.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v2.0.0
     with:
-      environment: dev
-      working-directory: dev/network/vnet
+      environment: dev           # GitHub environment AND top-level folder
+      directory: network/vnet    # runs dev/network/vnet; "." = all of dev
 ```
 
 A composite action on its own:
 
 ```yaml
 steps:
-  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v1.0.0
+  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v2.0.0
 ```
 
 ### Azure sign-in contract
@@ -99,7 +100,7 @@ A reusable workflow runs in the **caller's** repository, so `./actions/...`
 would look in the wrong repo. Each job checks out this repository at
 `job.workflow_repository` + `job.workflow_sha` (the exact commit of the
 workflow version the caller pinned) into `.reusable/`, and the caller's code
-into `src/`. So `@v1.0.0` of a workflow always uses `v1.0.0` of the actions.
+into `src/`. So `@v2.0.0` of a workflow always uses `v2.0.0` of the actions.
 
 ## Versioning
 
