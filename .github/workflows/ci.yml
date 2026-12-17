@@ -87,6 +87,12 @@ jobs:
       context: tests/fixtures/docker
       save-artifact: true
 
+  terragrunt-validate:
+    name: terragrunt-validate
+    uses: ./.github/workflows/terragrunt-validate.yml
+    with:
+      working-directory: tests/fixtures/terragrunt
+
   # The composite actions used directly as steps (not through a workflow).
   setup-actions:
     name: setup-terraform + setup-terragrunt
@@ -239,6 +245,7 @@ jobs:
       - iac-security-scan
       - python-test
       - docker-build-scan
+      - terragrunt-validate
       - setup-actions
       - validate-target
       - check-docker-artifact

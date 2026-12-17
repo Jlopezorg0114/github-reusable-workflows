@@ -2,6 +2,14 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.1.0
+
+- New reusable workflow `terragrunt-validate.yml`: `terragrunt hcl fmt --check`
+  and `terragrunt hcl validate`, with no Azure sign-in (a dummy
+  `ARM_SUBSCRIPTION_ID` satisfies `get_env()`). Made to be a required pull
+  request check on Terragrunt live repos.
+- CI calls it against the Terragrunt fixtures (now with a `root.hcl`).
+
 ## v2.0.0
 
 **Breaking:** `terragrunt-plan.yml` and `terragrunt-apply.yml` replace the

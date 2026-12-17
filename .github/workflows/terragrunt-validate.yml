@@ -1,0 +1,90 @@
+# Reusable workflow: Terragrunt FORMAT + VALIDATE, for pull requests.
+#
+# Checks a Terragrunt live repo WITHOUT signing in to Azure:
+#   1. "terragrunt hcl fmt --check": every .hcl file is formatted.
+#   2. "terragrunt hcl validate": every terragrunt.hcl (with its includes,
+#      dependencies and mock outputs) parses and evaluates.
+# No credentials are needed, so it is safe on every pull request, including
+# ones from forks. It does not plan: use terragrunt-plan.yml for that.
+
+name: Terragrunt validate
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Folder to check (recursively), relative to the repo root.
+        type: string
+        default: "."
+      terraform-version:
+        description: Terraform version.
+        type: string
+        default: "1.17.3"
+      terragrunt-version:
+        description: Terragrunt version.
+        type: string
+        default: v1.2.4
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Format and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TG_TF_PATH: terraform # Use Terraform (not OpenTofu)
+      TG_NON_INTERACTIVE: "true"
+      # Configs read ARM_SUBSCRIPTION_ID with get_env() for the provider block.
+      # Validation never contacts Azure, so a dummy all-zeros ID is enough.
+      ARM_SUBSCRIPTION_ID: 00000000-0000-0000-0000-000000000000
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: ./.reusable/actions/setup-terraform
+        with:
+          version: ${{ inputs.terraform-version }}
+
+      - name: Install Terragrunt
+        uses: ./.reusable/actions/setup-terragrunt
+        with:
+          version: ${{ inputs.terragrunt-version }}
+
+      - name: terragrunt hcl fmt --check
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          if ! terragrunt hcl fmt --check --diff --working-dir "src/$WORKING_DIRECTORY" --no-color; then
+            echo "::error::Some .hcl files are not formatted. Run 'terragrunt hcl fmt' locally and commit the result."
+            exit 1
+          fi
+
+      - name: terragrunt hcl validate
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: terragrunt hcl validate --working-dir "src/$WORKING_DIRECTORY" --no-color
+
+      - name: Summary
+        if: always()
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Terragrunt validate: $WORKING_DIRECTORY"
+            echo "Format check + HCL validation (offline, no Azure sign-in): **$STATUS**"
+          } >> "$GITHUB_STEP_SUMMARY"
