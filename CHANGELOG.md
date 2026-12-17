@@ -2,6 +2,17 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.2.0
+
+- New reusable workflow `terragrunt-destroy.yml`: same target checks as
+  plan/apply, plus a typed confirmation (`destroy <env>/<dir>`); shares the
+  apply concurrency group, so apply and destroy never overlap.
+- New input `feature-flags` on plan, apply and destroy (e.g.
+  `deploy_aks=true`), checked by `validate-terragrunt-target` (each flag must
+  be `name=true|false`) and passed as `--feature`. Default: none, so existing
+  callers behave exactly as before.
+- CI tests good and bad feature flags.
+
 ## v2.1.0
 
 - New reusable workflow `terragrunt-validate.yml`: `terragrunt hcl fmt --check`

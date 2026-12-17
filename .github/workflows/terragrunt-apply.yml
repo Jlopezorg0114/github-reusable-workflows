@@ -30,6 +30,10 @@ on:
         description: Space-separated environments that may only run from the main branch.
         type: string
         default: prod
+      feature-flags:
+        description: Space-separated Terragrunt feature flags, e.g. "deploy_aks=true" (lets the AKS units be applied). Empty for none.
+        type: string
+        default: ""
       terraform-version:
         description: Terraform version.
         type: string
@@ -81,6 +85,7 @@ jobs:
           directory: ${{ inputs.directory }}
           main-only-environments: ${{ inputs.main-only-environments }}
           root: src
+          feature-flags: ${{ inputs.feature-flags }}
 
       - name: Install Terraform
         uses: ./.reusable/actions/setup-terraform
@@ -102,9 +107,12 @@ jobs:
       - name: terragrunt apply
         env:
           WORKING_DIRECTORY: ${{ steps.target.outputs.working-directory }}
+          FEATURE_FLAGS: ${{ steps.target.outputs.feature-flags }}
         run: |
           set -euo pipefail
-          terragrunt run --all --working-dir "src/$WORKING_DIRECTORY" --no-color -- apply -input=false -auto-approve 2>&1 | tee "$RUNNER_TEMP/apply.log"
+          features=()
+          for f in $FEATURE_FLAGS; do features+=(--feature "$f"); done
+          terragrunt run --all --working-dir "src/$WORKING_DIRECTORY" --no-color "${features[@]}" -- apply -input=false -auto-approve 2>&1 | tee "$RUNNER_TEMP/apply.log"
 
       - name: Apply summary
         if: always()

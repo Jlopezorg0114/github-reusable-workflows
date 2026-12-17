@@ -187,6 +187,25 @@ jobs:
           directory: "network;ls"
           root: tests/fixtures/terragrunt
 
+      - name: "Good: feature flags"
+        id: good3
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: resource-group
+          feature-flags: " deploy_aks=true  other_flag=false "
+          root: tests/fixtures/terragrunt
+
+      - name: "Bad: feature flag that isn't name=true/false"
+        id: bad6
+        continue-on-error: true
+        uses: ./actions/validate-terragrunt-target
+        with:
+          environment: dev
+          directory: resource-group
+          feature-flags: "deploy_aks=yes;rm"
+          root: tests/fixtures/terragrunt
+
       # prod is main-only: it must FAIL on pull requests and PASS on main.
       - name: "prod (main-only rule)"
         id: prodcheck
@@ -201,13 +220,17 @@ jobs:
         env:
           GOOD1: ${{ steps.good1.outputs.working-directory }}
           GOOD2: ${{ steps.good2.outputs.working-directory }}
-          BAD: ${{ steps.bad1.outcome }} ${{ steps.bad2.outcome }} ${{ steps.bad3.outcome }} ${{ steps.bad4.outcome }} ${{ steps.bad5.outcome }}
+          GOOD3: ${{ steps.good3.outputs.feature-flags }}
+          NOFLAGS: ${{ steps.good1.outputs.feature-flags }}
+          BAD: ${{ steps.bad1.outcome }} ${{ steps.bad2.outcome }} ${{ steps.bad3.outcome }} ${{ steps.bad4.outcome }} ${{ steps.bad5.outcome }} ${{ steps.bad6.outcome }}
           PROD: ${{ steps.prodcheck.outcome }}
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           [[ "$GOOD1" == "dev/network/vnet" ]] || { echo "::error::good1 gave '$GOOD1'"; exit 1; }
           [[ "$GOOD2" == "dev" ]] || { echo "::error::good2 gave '$GOOD2'"; exit 1; }
+          [[ "$GOOD3" == "deploy_aks=true other_flag=false" ]] || { echo "::error::good3 flags gave '$GOOD3'"; exit 1; }
+          [[ -z "$NOFLAGS" ]] || { echo "::error::no flags should give '', got '$NOFLAGS'"; exit 1; }
           for o in $BAD; do [[ "$o" == "failure" ]] || { echo "::error::a bad input was accepted ($BAD)"; exit 1; }; done
           if [[ "$REF" == "refs/heads/main" ]]; then want=success; else want=failure; fi
           [[ "$PROD" == "$want" ]] || { echo "::error::prod on $REF: expected $want, got $PROD"; exit 1; }
