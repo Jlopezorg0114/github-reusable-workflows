@@ -44,6 +44,7 @@ everything here.
 | `terraform-validate.yml` | `fmt -check`, then `validate` + `test` per module (parallel) | No |
 | `terraform-lint.yml` | TFLint with the caller's config | No |
 | `iac-security-scan.yml` | Trivy config scan of Terraform/Docker/Kubernetes files | No |
+| `terragrunt-validate.yml` | `terragrunt hcl fmt --check` + `terragrunt hcl validate`, offline: for pull requests | No |
 | `terragrunt-plan.yml` | Validates the target, then `terragrunt run --all plan` in an environment or a folder inside it | Yes (OIDC) |
 | `terragrunt-apply.yml` | Validates the target, then `terragrunt run --all apply`, in dependency order, one at a time per environment | Yes (OIDC) |
 | `python-test.yml` | Installs requirements, runs pytest | No |
@@ -63,7 +64,7 @@ Always pin a **release tag** (or a commit SHA), never `main`:
 ```yaml
 jobs:
   validate:
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v2.0.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v2.1.0
     with:
       modules-path: modules
 
@@ -71,7 +72,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # Needed for the OIDC sign-in
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v2.0.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v2.1.0
     with:
       environment: dev           # GitHub environment AND top-level folder
       directory: network/vnet    # runs dev/network/vnet; "." = all of dev
@@ -81,7 +82,7 @@ A composite action on its own:
 
 ```yaml
 steps:
-  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v2.0.0
+  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v2.1.0
 ```
 
 ### Azure sign-in contract
@@ -100,7 +101,7 @@ A reusable workflow runs in the **caller's** repository, so `./actions/...`
 would look in the wrong repo. Each job checks out this repository at
 `job.workflow_repository` + `job.workflow_sha` (the exact commit of the
 workflow version the caller pinned) into `.reusable/`, and the caller's code
-into `src/`. So `@v2.0.0` of a workflow always uses `v2.0.0` of the actions.
+into `src/`. So `@v2.1.0` of a workflow always uses `v2.0.0` of the actions.
 
 ## Versioning
 
