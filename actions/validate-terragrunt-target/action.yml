@@ -11,6 +11,7 @@
 #   - "..", absolute paths, characters other than a-z 0-9 _ . - /
 #   - folders that don't exist or contain no terragrunt.hcl
 #   - "main-only" environments (default: prod) on any branch except main
+#   - feature flags that aren't "name=true" / "name=false"
 
 name: Validate Terragrunt target
 description: Checks the environment, branch and directory for a Terragrunt run, and outputs the folder to run in.
@@ -31,11 +32,18 @@ inputs:
     description: Where the repository is checked out, relative to the workspace.
     required: false
     default: "."
+  feature-flags:
+    description: Space-separated Terragrunt feature flags, e.g. "deploy_aks=true". Empty for none.
+    required: false
+    default: ""
 
 outputs:
   working-directory:
     description: The folder to run Terragrunt in, relative to the repository root, e.g. "dev/network/vnet".
     value: ${{ steps.check.outputs.working-directory }}
+  feature-flags:
+    description: The checked feature flags, space-separated (empty for none). Pass each one as "--feature <flag>".
+    value: ${{ steps.check.outputs.feature-flags }}
 
 runs:
   using: composite
@@ -48,6 +56,7 @@ runs:
         DIRECTORY: ${{ inputs.directory }}
         MAIN_ONLY: ${{ inputs.main-only-environments }}
         ROOT: ${{ inputs.root }}
+        FEATURE_FLAGS: ${{ inputs.feature-flags }}
         REF: ${{ github.ref }}
         REF_NAME: ${{ github.ref_name }}
       run: |
@@ -89,11 +98,20 @@ runs:
         [[ -n "$units" ]] || fail "'$target' contains no Terragrunt units."
         count=$(echo "$units" | wc -l | xargs)
 
+        # Feature flags: each must be name=true or name=false.
+        flags=""
+        for f in $FEATURE_FLAGS; do
+          [[ "$f" =~ ^[a-z][a-z0-9_]*=(true|false)$ ]] || fail "Feature flag '$f' must look like name=true or name=false."
+          flags="${flags:+$flags }$f"
+        done
+
         echo "working-directory=$target" >> "$GITHUB_OUTPUT"
+        echo "feature-flags=$flags" >> "$GITHUB_OUTPUT"
         {
           echo "### Target: $target (branch $REF_NAME), $count unit(s)"
+          echo "Feature flags: ${flags:-none}"
           echo '```'
           echo "$units"
           echo '```'
         } >> "$GITHUB_STEP_SUMMARY"
-        echo "OK: $target ($count units) from $REF_NAME"
+        echo "OK: $target ($count units) from $REF_NAME; feature flags: ${flags:-none}"

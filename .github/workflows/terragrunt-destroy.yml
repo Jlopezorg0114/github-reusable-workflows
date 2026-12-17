@@ -1,0 +1,144 @@
+# Reusable workflow: Terragrunt DESTROY. Deletes resources from Azure.
+#
+# For cost control: tear down what isn't needed (e.g. AKS right after a
+# demo) and build it again later with terragrunt-apply.yml.
+#
+# Safety:
+#   - Same checks as plan/apply (validate-terragrunt-target) BEFORE sign-in.
+#   - The caller must type the exact confirmation "destroy <env>/<dir>"
+#     (e.g. "destroy dev/acr", or "destroy dev" for the whole environment).
+#   - Runs in the GitHub environment: prod needs main + an approval.
+#   - Shares the apply concurrency group: apply and destroy on one
+#     environment never run at the same time, and are never cancelled.
+#   - "run --all" destroys in REVERSE dependency order (dependents first).
+#   - Feature-gated units (AKS) are skipped unless their flag is passed.
+#   - Terraform lists every resource it will delete before deleting it.
+
+name: Terragrunt destroy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment, e.g. "dev" or "prod". It is BOTH the GitHub environment (its AZURE_* secrets sign in, its protection rules such as required reviewers apply) AND the top-level folder Terragrunt runs in.
+        type: string
+        required: true
+      directory:
+        description: Folder INSIDE the environment folder, e.g. "network/vnet" (runs dev/network/vnet), or "." for the whole environment. Checked by the validate-terragrunt-target action.
+        type: string
+        default: "."
+      main-only-environments:
+        description: Space-separated environments that may only run from the main branch.
+        type: string
+        default: prod
+      feature-flags:
+        description: Space-separated Terragrunt feature flags, e.g. "deploy_aks=true" (lets the AKS units be applied). Empty for none.
+        type: string
+        default: ""
+      confirm:
+        description: Must be exactly "destroy <environment>/<directory>", e.g. "destroy dev/acr", or "destroy dev" for the whole environment.
+        type: string
+        required: true
+      terraform-version:
+        description: Terraform version.
+        type: string
+        default: "1.17.3"
+      terragrunt-version:
+        description: Terragrunt version.
+        type: string
+        default: v1.2.4
+
+# id-token: write lets the job ask GitHub for its OIDC token (Azure sign-in).
+# The caller must grant it too.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  destroy:
+    name: Destroy (${{ inputs.environment }}/${{ inputs.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: terragrunt-apply-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false # Never cancel a destroy halfway
+    env:
+      TG_TF_PATH: terraform
+      TG_NON_INTERACTIVE: "true"
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      # Check environment, branch and directory BEFORE signing in to Azure.
+      - name: Validate the target
+        id: target
+        uses: ./.reusable/actions/validate-terragrunt-target
+        with:
+          environment: ${{ inputs.environment }}
+          directory: ${{ inputs.directory }}
+          main-only-environments: ${{ inputs.main-only-environments }}
+          root: src
+          feature-flags: ${{ inputs.feature-flags }}
+
+      - name: Check the confirmation
+        env:
+          EXPECTED: destroy ${{ steps.target.outputs.working-directory }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$(echo "$CONFIRM" | xargs)" != "$EXPECTED" ]]; then
+            echo "::error::To destroy, type exactly: $EXPECTED"
+            exit 1
+          fi
+          echo "Confirmed: $EXPECTED"
+
+      - name: Install Terraform
+        uses: ./.reusable/actions/setup-terraform
+        with:
+          version: ${{ inputs.terraform-version }}
+
+      - name: Install Terragrunt
+        uses: ./.reusable/actions/setup-terragrunt
+        with:
+          version: ${{ inputs.terragrunt-version }}
+
+      - name: Sign in to Azure (OIDC)
+        uses: ./.reusable/actions/azure-login
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: terragrunt destroy
+        env:
+          WORKING_DIRECTORY: ${{ steps.target.outputs.working-directory }}
+          FEATURE_FLAGS: ${{ steps.target.outputs.feature-flags }}
+        run: |
+          set -euo pipefail
+          features=()
+          for f in $FEATURE_FLAGS; do features+=(--feature "$f"); done
+          terragrunt run --all --working-dir "src/$WORKING_DIRECTORY" --no-color "${features[@]}" -- destroy -input=false -auto-approve 2>&1 | tee "$RUNNER_TEMP/destroy.log"
+
+      - name: Destroy summary
+        if: always()
+        env:
+          WORKING_DIRECTORY: ${{ steps.target.outputs.working-directory }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          {
+            echo "### Terragrunt destroy: $ENVIRONMENT / $WORKING_DIRECTORY"
+            echo '```'
+            grep -E "Destroy complete|Excluded|Error|Succeeded|Failed" "$RUNNER_TEMP/destroy.log" | sed -E 's/^[0-9:.]+ +[A-Z]+ +//' || echo "(no destroy lines found)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
