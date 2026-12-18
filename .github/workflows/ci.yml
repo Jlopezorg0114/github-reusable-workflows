@@ -90,6 +90,8 @@ jobs:
     uses: ./.github/workflows/docker-build-scan.yml
     with:
       image-name: fixture-app
+      build-args: |
+        FIXTURE_ARG=ci-test
       context: tests/fixtures/docker
       save-artifact: true
 
