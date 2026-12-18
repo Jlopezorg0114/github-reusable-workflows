@@ -95,6 +95,15 @@ jobs:
       context: tests/fixtures/docker
       save-artifact: true
 
+  docker-build-scan-arm64:
+    name: docker-build-scan (arm64)
+    uses: ./.github/workflows/docker-build-scan.yml
+    with:
+      image-name: fixture-app-arm64
+      context: tests/fixtures/docker
+      arch: arm64
+      save-artifact: true
+
   terragrunt-validate:
     name: terragrunt-validate
     uses: ./.github/workflows/terragrunt-validate.yml
@@ -266,6 +275,30 @@ jobs:
           echo "Loaded: $loaded / expected: $EXPECTED"
           [[ "$loaded" == "$EXPECTED" ]]
 
+  # The arm64 build really produced an arm64 image (loaded on an x64 runner,
+  # which is what docker-publish does: it pushes without running it).
+  check-docker-artifact-arm64:
+    name: Check the arm64 image artifact
+    needs: docker-build-scan-arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.docker-build-scan-arm64.outputs.artifact-name }}
+          path: ${{ runner.temp }}/image
+
+      - name: Load it and check its CPU type
+        env:
+          EXPECTED: ${{ needs.docker-build-scan-arm64.outputs.image-ref }}
+        run: |
+          set -euo pipefail
+          gunzip -c "$RUNNER_TEMP/image/image.tar.gz" | docker load
+          arch=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$EXPECTED")
+          echo "Image $EXPECTED is $arch"
+          [[ "$arch" == "linux/arm64" ]]
+
   all-checks:
     name: All checks passed
     if: always()
@@ -281,6 +314,8 @@ jobs:
       - setup-actions
       - validate-target
       - check-docker-artifact
+      - docker-build-scan-arm64
+      - check-docker-artifact-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
