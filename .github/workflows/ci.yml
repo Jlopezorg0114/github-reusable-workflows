@@ -73,6 +73,12 @@ jobs:
     with:
       scan-ref: tests/fixtures
 
+  python-lint:
+    name: python-lint
+    uses: ./.github/workflows/python-lint.yml
+    with:
+      working-directory: tests/fixtures/python-app
+
   python-test:
     name: python-test
     uses: ./.github/workflows/python-test.yml
@@ -266,6 +272,7 @@ jobs:
       - terraform-validate
       - terraform-lint
       - iac-security-scan
+      - python-lint
       - python-test
       - docker-build-scan
       - terragrunt-validate

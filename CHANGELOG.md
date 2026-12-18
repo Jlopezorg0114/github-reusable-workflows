@@ -2,6 +2,13 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.3.0
+
+- New `python-lint.yml`: code quality with Ruff (`ruff check` + `ruff format --check`), pinned version, app's own settings.
+- New `promote-image.yml`: copy an image by digest between registries (dev ACR -> prod ACR) without rebuilding, verifying the digest is unchanged; runs in the target environment, so its approval applies.
+- `k8s-deploy.yml`: optional health validation after the rollout (`health-service`, `health-path`, `version-path`, `expected-commit`): waits for the Service's public IP, requires HTTP 200 on the health path, and checks the version path reports the deployed commit. New output `url`.
+- CI runs python-lint on the fixture app.
+
 ## v2.2.0
 
 - New reusable workflow `terragrunt-destroy.yml`: same target checks as

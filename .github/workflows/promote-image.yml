@@ -1,0 +1,147 @@
+# Reusable workflow: PROMOTE an image from one registry to another WITHOUT
+# rebuilding it (e.g. dev ACR -> prod ACR).
+#
+# The image is copied by DIGEST (sha256:...), the fingerprint of its exact
+# contents. The copy in the target registry has the SAME digest, so prod runs
+# byte-for-byte the image that was tested in dev. Rebuilding instead could
+# pull newer base layers or packages and produce a different, untested image.
+#
+# Runs in the TARGET GitHub environment (e.g. prod): its protection rules
+# (main only, required approval) apply, and its identity signs in. That
+# identity needs AcrPull on the source registry and AcrPush on the target.
+#
+#   promote:
+#     uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/promote-image.yml@v2.3.0
+#     with:
+#       environment: prod
+#       source-registry: acrlopezdeveus2
+#       target-registry: acrlopezprodeus2
+#       repository: python-demo-app
+#       digest: sha256:0123...
+#       tags: 3f2c1ab
+#     secrets: inherit
+
+name: Promote image
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Target GitHub environment (its AZURE_* secrets sign in; its protection rules apply).
+        type: string
+        required: true
+      source-registry:
+        description: Source ACR name, e.g. "acrlopezdeveus2".
+        type: string
+        required: true
+      target-registry:
+        description: Target ACR name, e.g. "acrlopezprodeus2".
+        type: string
+        required: true
+      repository:
+        description: Repository name in both registries, e.g. "python-demo-app".
+        type: string
+        required: true
+      digest:
+        description: The image digest to promote, "sha256:" + 64 hex characters.
+        type: string
+        required: true
+      tags:
+        description: Space-separated tags to give the image in the target (e.g. the commit SHA). Never "latest".
+        type: string
+        required: true
+    outputs:
+      image:
+        description: The promoted image in the target registry, pinned by digest. Deploy this.
+        value: ${{ jobs.promote.outputs.image }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  promote:
+    name: Promote ${{ inputs.repository }} to ${{ inputs.target-registry }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    outputs:
+      image: ${{ steps.copy.outputs.image }}
+    steps:
+      - name: Check the inputs
+        env:
+          SOURCE: ${{ inputs.source-registry }}
+          TARGET: ${{ inputs.target-registry }}
+          REPOSITORY: ${{ inputs.repository }}
+          DIGEST: ${{ inputs.digest }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          for r in "$SOURCE" "$TARGET"; do
+            [[ "$r" =~ ^[a-zA-Z0-9]{5,50}$ ]] || fail "Registry '$r' must be an ACR name: 5-50 letters/digits."
+          done
+          [[ "$SOURCE" != "$TARGET" ]] || fail "Source and target registries must differ."
+          [[ "$REPOSITORY" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]] || fail "Repository '$REPOSITORY' is not valid."
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Digest must be sha256: followed by 64 hex characters."
+          [[ -n "$TAGS" ]] || fail "Give at least one tag."
+          for t in $TAGS; do
+            [[ "$t" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || fail "Tag '$t' is not a valid Docker tag."
+            [[ "$t" != "latest" ]] || fail "Don't promote 'latest': use an immutable tag such as the commit SHA."
+          done
+
+      - name: Load the shared composite actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .reusable
+          persist-credentials: false
+
+      - name: Sign in to Azure (OIDC)
+        uses: ./.reusable/actions/azure-login
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign in to both registries
+        env:
+          SOURCE: ${{ inputs.source-registry }}
+          TARGET: ${{ inputs.target-registry }}
+        run: |
+          set -euo pipefail
+          az acr login --name "$SOURCE"
+          az acr login --name "$TARGET"
+
+      # imagetools copies the manifest and layers registry-to-registry as-is,
+      # so the digest stays the same. No build, no "docker pull" to disk.
+      - name: Copy the image by digest
+        id: copy
+        env:
+          SOURCE: ${{ inputs.source-registry }}
+          TARGET: ${{ inputs.target-registry }}
+          REPOSITORY: ${{ inputs.repository }}
+          DIGEST: ${{ inputs.digest }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          src="$SOURCE.azurecr.io/$REPOSITORY@$DIGEST"
+          dst="$TARGET.azurecr.io/$REPOSITORY"
+          tag_args=()
+          for t in $TAGS; do tag_args+=(--tag "$dst:$t"); done
+          docker buildx imagetools create "${tag_args[@]}" "$src"
+
+          # Prove it: the target must now hold the SAME digest.
+          copied=$(docker buildx imagetools inspect "$dst:${TAGS%% *}" --format '{{json .Manifest}}' | jq -r .digest)
+          if [[ "$copied" != "$DIGEST" ]]; then
+            echo "::error::Digest changed during the copy ($DIGEST -> $copied)."
+            exit 1
+          fi
+          echo "image=$dst@$DIGEST" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Promoted without rebuilding"
+            echo "From: \`$src\`"
+            echo "To:   \`$dst@$DIGEST\` (tags: $TAGS)"
+            echo "Same digest in both registries."
+          } >> "$GITHUB_STEP_SUMMARY"
