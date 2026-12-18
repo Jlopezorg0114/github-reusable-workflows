@@ -126,8 +126,9 @@ jobs:
           TAGS: ${{ inputs.tags }}
         run: |
           set -euo pipefail
-          src="$SOURCE.azurecr.io/$REPOSITORY@$DIGEST"
-          dst="$TARGET.azurecr.io/$REPOSITORY"
+          suffix=$(az cloud show --query suffixes.acrLoginServerEndpoint -o tsv)   # ".azurecr.io"
+          src="$(tr "[:upper:]" "[:lower:]" <<<"$SOURCE")$suffix/$REPOSITORY@$DIGEST"
+          dst="$(tr "[:upper:]" "[:lower:]" <<<"$TARGET")$suffix/$REPOSITORY"
           tag_args=()
           for t in $TAGS; do tag_args+=(--tag "$dst:$t"); done
           docker buildx imagetools create "${tag_args[@]}" "$src"
