@@ -185,7 +185,7 @@ jobs:
 
           echo "Waiting for the public IP of service/$SERVICE..."
           ip=""
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             ip=$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
             [[ -n "$ip" ]] && break
             sleep 5
@@ -196,7 +196,7 @@ jobs:
 
           echo "Calling $url$HEALTH_PATH ..."
           ok=""
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 5 "$url$HEALTH_PATH" || true)
             if [[ "$code" == "200" ]]; then ok=1; break; fi
             sleep 5
@@ -207,7 +207,7 @@ jobs:
           version=""
           if [[ -n "$EXPECTED" ]]; then
             # Right after a rollout an old pod may still answer once; retry.
-            for i in $(seq 1 12); do
+            for _ in $(seq 1 12); do
               version=$(curl -s --max-time 5 "$url$VERSION_PATH" || true)
               [[ "$version" == *"$EXPECTED"* ]] && break
               sleep 5
