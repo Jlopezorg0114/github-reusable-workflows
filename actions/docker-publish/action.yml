@@ -50,7 +50,10 @@ runs:
         fi
 
         az acr login --name "$REGISTRY"
-        server=$(az acr show --name "$REGISTRY" --query loginServer -o tsv)
+        # The login server is "<name>" + the cloud's ACR suffix (".azurecr.io").
+        # Not "az acr show": that needs read access to the registry RESOURCE,
+        # and the pipeline identity only has AcrPush (push/pull images).
+        server="$(tr '[:upper:]' '[:lower:]' <<<"$REGISTRY")$(az cloud show --query suffixes.acrLoginServerEndpoint -o tsv)"
 
         for tag in $TAGS; do
           if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then

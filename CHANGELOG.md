@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.3.1
+
+- Fix: `docker-publish` no longer calls `az acr show` (it needs read access to the registry resource, which an identity with only AcrPush lacks: "resource could not be found"). The login server is built from the registry name and the cloud's ACR suffix. Same in `promote-image`.
+
 ## v2.3.0
 
 - New `python-lint.yml`: code quality with Ruff (`ruff check` + `ruff format --check`), pinned version, app's own settings.
