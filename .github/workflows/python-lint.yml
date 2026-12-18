@@ -1,0 +1,68 @@
+# Reusable workflow: CODE QUALITY checks for a Python application, with Ruff.
+#
+#   1. "ruff check":           the linter. Finds bugs and bad patterns
+#                              (unused imports, undefined names, ...).
+#   2. "ruff format --check":  the formatter, in check mode. Fails if any
+#                              file isn't formatted; run "ruff format" to fix.
+# Settings come from the app's own pyproject.toml ([tool.ruff]), so each app
+# chooses its rules. Ruff is installed at a pinned version. Nothing signs in.
+
+name: Python lint
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: The app folder, relative to the repo root.
+        type: string
+        default: "."
+      python-version:
+        description: Python version.
+        type: string
+        default: "3.13"
+      ruff-version:
+        description: Ruff version (exact).
+        type: string
+        default: "0.17.8"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Code quality (Ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install Ruff
+        env:
+          RUFF_VERSION: ${{ inputs.ruff-version }}
+        run: |
+          set -euo pipefail
+          [[ "$RUFF_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::ruff-version must look like 0.17.8 (got '$RUFF_VERSION')."; exit 1; }
+          python -m pip install --disable-pip-version-check "ruff==$RUFF_VERSION"
+          ruff --version
+
+      # --output-format=github shows each problem on the PR's "Files changed" tab.
+      - name: ruff check (lint)
+        run: ruff check --output-format=github .
+
+      - name: ruff format --check (formatting)
+        run: |
+          if ! ruff format --check --diff .; then
+            echo "::error::Some files are not formatted. Run 'ruff format' locally and commit the result."
+            exit 1
+          fi

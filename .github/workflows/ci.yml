@@ -73,6 +73,12 @@ jobs:
     with:
       scan-ref: tests/fixtures
 
+  python-lint:
+    name: python-lint
+    uses: ./.github/workflows/python-lint.yml
+    with:
+      working-directory: tests/fixtures/python-app
+
   python-test:
     name: python-test
     uses: ./.github/workflows/python-test.yml
@@ -84,6 +90,8 @@ jobs:
     uses: ./.github/workflows/docker-build-scan.yml
     with:
       image-name: fixture-app
+      build-args: |
+        FIXTURE_ARG=ci-test
       context: tests/fixtures/docker
       save-artifact: true
 
@@ -266,6 +274,7 @@ jobs:
       - terraform-validate
       - terraform-lint
       - iac-security-scan
+      - python-lint
       - python-test
       - docker-build-scan
       - terragrunt-validate

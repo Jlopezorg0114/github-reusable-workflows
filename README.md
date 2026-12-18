@@ -48,10 +48,12 @@ everything here.
 | `terragrunt-plan.yml` | Validates the target, then `terragrunt run --all plan` in an environment or a folder inside it | Yes (OIDC) |
 | `terragrunt-apply.yml` | Validates the target, then `terragrunt run --all apply`, in dependency order, one at a time per environment | Yes (OIDC) |
 | `terragrunt-destroy.yml` | Validates the target and a typed confirmation (`destroy <env>/<dir>`), then `terragrunt run --all destroy`, in reverse dependency order | Yes (OIDC) |
+| `python-lint.yml` | Code quality: `ruff check` (lint) + `ruff format --check`, pinned Ruff, settings from the app's `pyproject.toml` | No |
 | `python-test.yml` | Installs requirements, runs pytest | No |
 | `docker-build-scan.yml` | Build + scan; optionally saves the scanned image as an artifact | No |
 | `docker-publish.yml` | Pushes that scanned image (no rebuild) to ACR | Yes (OIDC) |
-| `k8s-deploy.yml` | Server-side dry run, `kubectl apply`, set image by digest, wait for rollout | Yes (OIDC) |
+| `k8s-deploy.yml` | Server-side dry run, `kubectl apply`, set image by digest, wait for rollout; optional health validation through the Service's public IP (`/health` 200, `/version` contains the deployed commit) | Yes (OIDC) |
+| `promote-image.yml` | Copies an image **by digest** from one ACR to another (dev -> prod) without rebuilding; verifies the digest is unchanged; runs in the target environment (approval) | Yes (OIDC) |
 
 Brief requirements map: Terraform/Terragrunt installation = `setup-terraform`,
 `setup-terragrunt`; Azure authentication = `azure-login`; Docker build / scan /
@@ -65,7 +67,7 @@ Always pin a **release tag** (or a commit SHA), never `main`:
 ```yaml
 jobs:
   validate:
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v2.2.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terraform-validate.yml@v2.3.0
     with:
       modules-path: modules
 
@@ -73,7 +75,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # Needed for the OIDC sign-in
-    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v2.2.0
+    uses: Jlopezorg0114/github-reusable-workflows/.github/workflows/terragrunt-plan.yml@v2.3.0
     with:
       environment: dev           # GitHub environment AND top-level folder
       directory: network/vnet    # runs dev/network/vnet; "." = all of dev
@@ -83,7 +85,7 @@ A composite action on its own:
 
 ```yaml
 steps:
-  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v2.2.0
+  - uses: Jlopezorg0114/github-reusable-workflows/actions/setup-terragrunt@v2.3.0
 ```
 
 ### Azure sign-in contract
@@ -102,7 +104,7 @@ A reusable workflow runs in the **caller's** repository, so `./actions/...`
 would look in the wrong repo. Each job checks out this repository at
 `job.workflow_repository` + `job.workflow_sha` (the exact commit of the
 workflow version the caller pinned) into `.reusable/`, and the caller's code
-into `src/`. So `@v2.2.0` of a workflow always uses `v2.0.0` of the actions.
+into `src/`. So `@v2.3.0` of a workflow always uses `v2.0.0` of the actions.
 
 ## Versioning
 

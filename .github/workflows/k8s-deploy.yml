@@ -4,6 +4,9 @@
 # kubelogin; local accounts are disabled), applies the Kubernetes manifests,
 # sets the image to the exact digest that was published, and waits for the
 # rollout to finish. If the rollout fails, the job fails.
+# Optional health validation (health-service): waits for the Service's public
+# IP, then calls health-path until it answers 200, and (expected-commit) checks
+# that version-path reports the commit that was just deployed.
 # The environment's identity needs a Kubernetes RBAC role on the cluster
 # (e.g. "Azure Kubernetes Service RBAC Writer" on the namespace).
 
@@ -48,6 +51,26 @@ on:
         description: How long to wait for the rollout, e.g. "5m".
         type: string
         default: 5m
+      health-service:
+        description: Service (type LoadBalancer) to check over its public IP after the rollout. Empty skips the check.
+        type: string
+        default: ""
+      health-path:
+        description: Path that must answer HTTP 200, e.g. "/health".
+        type: string
+        default: /health
+      version-path:
+        description: Path that reports the running version, e.g. "/version". Used with expected-commit.
+        type: string
+        default: /version
+      expected-commit:
+        description: If set, the response of version-path must contain this text (e.g. the short commit SHA), proving the NEW version answers.
+        type: string
+        default: ""
+    outputs:
+      url:
+        description: The app's public URL, if health-service was checked.
+        value: ${{ jobs.deploy.outputs.url }}
 
 permissions:
   contents: read
@@ -57,7 +80,9 @@ jobs:
   deploy:
     name: Deploy to AKS (${{ inputs.environment }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    outputs:
+      url: ${{ steps.health.outputs.url }}
     environment: ${{ inputs.environment }}
     concurrency:
       group: k8s-deploy-${{ github.repository }}-${{ inputs.environment }}
@@ -141,3 +166,60 @@ jobs:
           DEPLOYMENT: ${{ inputs.deployment }}
           ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
         run: kubectl rollout status -n "$NAMESPACE" "deployment/$DEPLOYMENT" --timeout "$ROLLOUT_TIMEOUT"
+
+      # The rollout only proves the pods passed their probes INSIDE the
+      # cluster. This proves the app answers from OUTSIDE, through the
+      # load balancer, and that it's the version we just deployed.
+      - name: Validate the application is healthy
+        id: health
+        if: inputs.health-service != ''
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          SERVICE: ${{ inputs.health-service }}
+          HEALTH_PATH: ${{ inputs.health-path }}
+          VERSION_PATH: ${{ inputs.version-path }}
+          EXPECTED: ${{ inputs.expected-commit }}
+        run: |
+          set -euo pipefail
+          [[ "$HEALTH_PATH" =~ ^/[A-Za-z0-9/_.-]*$ && "$VERSION_PATH" =~ ^/[A-Za-z0-9/_.-]*$ ]] || { echo "::error::Paths must start with / and use only A-Z a-z 0-9 / _ . -"; exit 1; }
+
+          echo "Waiting for the public IP of service/$SERVICE..."
+          ip=""
+          for _ in $(seq 1 60); do
+            ip=$(kubectl get service "$SERVICE" -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+            [[ -n "$ip" ]] && break
+            sleep 5
+          done
+          [[ -n "$ip" ]] || { echo "::error::service/$SERVICE got no public IP within 5 minutes."; exit 1; }
+          url="http://$ip"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+          echo "Calling $url$HEALTH_PATH ..."
+          ok=""
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 5 "$url$HEALTH_PATH" || true)
+            if [[ "$code" == "200" ]]; then ok=1; break; fi
+            sleep 5
+          done
+          [[ -n "$ok" ]] || { echo "::error::$url$HEALTH_PATH did not answer 200 within 2.5 minutes (last: $code)."; exit 1; }
+          echo "Health: $(cat /tmp/health.json)"
+
+          version=""
+          if [[ -n "$EXPECTED" ]]; then
+            # Right after a rollout an old pod may still answer once; retry.
+            for _ in $(seq 1 12); do
+              version=$(curl -s --max-time 5 "$url$VERSION_PATH" || true)
+              [[ "$version" == *"$EXPECTED"* ]] && break
+              sleep 5
+            done
+            [[ "$version" == *"$EXPECTED"* ]] || { echo "::error::$VERSION_PATH answered '$version', which doesn't contain '$EXPECTED'."; exit 1; }
+            echo "Version: $version"
+          fi
+
+          {
+            echo "### Application is healthy"
+            echo "URL: $url"
+            echo "\`$HEALTH_PATH\`: $(cat /tmp/health.json)"
+            if [[ -n "$version" ]]; then echo "\`$VERSION_PATH\`: $version (expected \`$EXPECTED\`)"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+

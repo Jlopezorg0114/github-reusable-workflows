@@ -20,6 +20,10 @@ on:
         description: Dockerfile path. Empty means <context>/Dockerfile.
         type: string
         default: ""
+      build-args:
+        description: Docker build arguments, one KEY=value per line (e.g. "GIT_COMMIT=<sha>"). Never secrets.
+        type: string
+        default: ""
       tag:
         description: Image tag. Empty means the commit SHA.
         type: string
@@ -78,6 +82,7 @@ jobs:
           dockerfile: ${{ inputs.dockerfile != '' && format('src/{0}', inputs.dockerfile) || '' }}
           image-name: ${{ inputs.image-name }}
           tag: ${{ inputs.tag }}
+          build-args: ${{ inputs.build-args }}
 
       - name: Scan
         uses: ./.reusable/actions/docker-scan
