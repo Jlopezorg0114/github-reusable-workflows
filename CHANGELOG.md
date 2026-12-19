@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.4.1
+
+- Fix: `k8s-deploy` pins kubelogin to `v0.2.22`. Without a version, `azure/use-kubelogin` looks up the latest release on the GitHub API, which fails with "GITHUB_TOKEN is not set" in a called workflow. A fixed version is also repeatable.
+
 ## v2.4.0
 
 - `docker-build-scan.yml`: new `arch` input (`amd64` default, or `arm64`). `arm64` runs the job on GitHub's native Arm runner (`ubuntu-24.04-arm`) and builds `linux/arm64`, with no emulation. Existing callers are unchanged.
