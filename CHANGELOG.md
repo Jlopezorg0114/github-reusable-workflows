@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.5.0
+
+- `terragrunt-plan`, `terragrunt-apply`, `terragrunt-destroy`: pass the optional GitHub environment variable `AKS_READER_PRINCIPAL_ID` to Terragrunt as an environment variable. The live repo can then grant a person read-only Kubernetes access without writing their object ID into the repo. Empty when not set, so existing callers are unchanged.
+
 ## v2.4.1
 
 - Fix: `k8s-deploy` pins kubelogin to `v0.2.22`. Without a version, `azure/use-kubelogin` looks up the latest release on the GitHub API, which fails with "GITHUB_TOKEN is not set" in a called workflow. A fixed version is also repeatable.
