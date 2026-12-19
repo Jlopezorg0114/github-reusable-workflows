@@ -66,6 +66,10 @@ jobs:
     env:
       TG_TF_PATH: terraform
       TG_NON_INTERACTIVE: "true"
+      # Optional: object ID of a person to give read-only Kubernetes access
+      # (AKS RBAC Reader). Kept in a GitHub ENVIRONMENT VARIABLE, so the ID is
+      # never written into a public repo. Empty when not set.
+      AKS_READER_PRINCIPAL_ID: ${{ vars.AKS_READER_PRINCIPAL_ID }}
     steps:
       - name: Check out the calling repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
