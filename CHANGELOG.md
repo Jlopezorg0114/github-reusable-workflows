@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.4.0
+
+- `docker-build-scan.yml`: new `arch` input (`amd64` default, or `arm64`). `arm64` runs the job on GitHub's native Arm runner (`ubuntu-24.04-arm`) and builds `linux/arm64`, with no emulation. Existing callers are unchanged.
+- `docker-build` action: new `platform` input (`linux/amd64`, `linux/arm64`, or empty for the runner's own), validated.
+- CI builds and scans the fixture for arm64 and checks that the saved image really is `linux/arm64`.
+
 ## v2.3.1
 
 - Fix: `docker-publish` no longer calls `az acr show` (it needs read access to the registry resource, which an identity with only AcrPush lacks: "resource could not be found"). The login server is built from the registry name and the cloud's ACR suffix. Same in `promote-image`.

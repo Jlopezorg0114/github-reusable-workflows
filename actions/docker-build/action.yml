@@ -25,6 +25,10 @@ inputs:
     description: 'Docker build arguments, one KEY=value per line, e.g. "GIT_COMMIT=abc1234". Never secrets: build args are visible in the image history.'
     required: false
     default: ""
+  platform:
+    description: 'Target platform: "linux/amd64" or "linux/arm64". Empty means the runner''s own platform. Build on a runner of the same CPU type (e.g. ubuntu-24.04-arm for arm64), which is fast and needs no emulation.'
+    required: false
+    default: ""
 
 outputs:
   image-ref:
@@ -41,8 +45,13 @@ runs:
         IMAGE_NAME: ${{ inputs.image-name }}
         TAG: ${{ inputs.tag != '' && inputs.tag || github.sha }}
         BUILD_ARGS: ${{ inputs.build-args }}
+        PLATFORM: ${{ inputs.platform }}
       run: |
         set -euo pipefail
+        if [[ -n "$PLATFORM" && ! "$PLATFORM" =~ ^linux/(amd64|arm64)$ ]]; then
+          echo "::error::platform must be empty, linux/amd64 or linux/arm64 (got '$PLATFORM')."
+          exit 1
+        fi
         while IFS= read -r line; do
           [[ -z "${line// }" ]] && continue
           if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.:/@+-]*$ ]]; then
@@ -70,6 +79,7 @@ runs:
         file: ${{ inputs.dockerfile != '' && inputs.dockerfile || format('{0}/Dockerfile', inputs.context) }}
         tags: ${{ steps.ref.outputs.image-ref }}
         build-args: ${{ inputs.build-args }}
+        platforms: ${{ inputs.platform }} # One platform only, so the image can be loaded into local Docker
         load: true    # Put the image in local Docker, so it can be scanned
         push: false   # Never push from here
         provenance: false
