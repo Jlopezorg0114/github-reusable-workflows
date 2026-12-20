@@ -123,6 +123,21 @@ into `src/`. So `@v2.3.0` of a workflow always uses `v2.0.0` of the actions.
 - `persist-credentials: false` on every checkout.
 - Downloaded tools (Terragrunt, actionlint) are verified against published checksums.
 
+## Troubleshooting
+
+Real failures from this project and how they were fixed.
+
+| Error | Cause | Fix |
+|---|---|---|
+| A called workflow sees no `AZURE_*` values | A reusable workflow gets no secrets unless the caller passes them | `secrets: inherit` in the caller |
+| `AADSTS700213` at Azure sign-in | The federated credential's subject doesn't match what GitHub sends (immutable subjects include owner and repo IDs) | Read the real format: `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`; match it exactly |
+| `docker-publish`: "resource could not be found" | `az acr show` needs read access to the registry resource; an identity with only AcrPush lacks it | Fixed in v2.3.1: the login server is built from the name |
+| `k8s-deploy`: "GITHUB_TOKEN is not set, unable to resolve the latest version of kubelogin" | With no version, `azure/use-kubelogin` asks the GitHub API for the latest release | Fixed in v2.4.1: kubelogin pinned to `v0.2.22` |
+| `k8s-deploy`: "GitHub secret X is not set on environment ..." | `secret-keys` lists a secret the environment doesn't have, or the caller didn't use `secrets: inherit` | `gh secret set X --env <env>` in the app repo |
+| `promote-image`: "Digest changed during the copy" | `imagetools create` wrapped the single-platform image in a new image index | Fixed in v2.6.1: `--prefer-index=false` (carbon copy) |
+| A caller's CI fails right after a new release is referenced | The tag doesn't exist yet | Tag and release first, then re-run the caller's CI |
+| Arm64 image won't start on amd64 (or the reverse) | Image built for the wrong platform | `arch: arm64` in `docker-build-scan`; CI checks the saved image's platform |
+
 ## Testing
 
 `ci.yml` runs on every pull request: actionlint on every workflow, and each
