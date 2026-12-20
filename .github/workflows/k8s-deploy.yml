@@ -4,6 +4,9 @@
 # kubelogin; local accounts are disabled), applies the Kubernetes manifests,
 # sets the image to the exact digest that was published, and waits for the
 # rollout to finish. If the rollout fails, the job fails.
+# Optional Kubernetes Secret (secret-name + secret-keys): created or updated
+# from the environment's GitHub secrets BEFORE the manifests are applied, so
+# secret values never live in Git. Callers must pass "secrets: inherit".
 # Optional health validation (health-service): waits for the Service's public
 # IP, then calls health-path until it answers 200, and (expected-commit) checks
 # that version-path reports the commit that was just deployed.
@@ -47,6 +50,14 @@ on:
         description: Full image to run, ideally pinned by digest (from docker-publish.yml).
         type: string
         required: true
+      secret-name:
+        description: If set, create or update this Kubernetes Secret (in namespace) before applying the manifests. Empty skips it.
+        type: string
+        default: ""
+      secret-keys:
+        description: Names of the GitHub secrets (space separated) copied into secret-name, each as a key of the same name. Values are never printed.
+        type: string
+        default: ""
       rollout-timeout:
         description: How long to wait for the rollout, e.g. "5m".
         type: string
@@ -146,6 +157,39 @@ jobs:
           az aks get-credentials --resource-group "$RESOURCE_GROUP" --name "$CLUSTER_NAME" --overwrite-existing
           # Use the Azure CLI sign-in (from the OIDC login) for kubectl.
           kubelogin convert-kubeconfig -l azurecli
+
+      # Secret values come from the GitHub environment's secrets (encrypted,
+      # masked in logs), never from Git. They're written to a private temp
+      # file (mode 600) only for kubectl, and the file is deleted right away.
+      # A changed value reaches the pods when they restart (every deploy of a
+      # new image restarts them).
+      - name: Create or update the Kubernetes Secret
+        if: inputs.secret-name != ''
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          SECRET_NAME: ${{ inputs.secret-name }}
+          SECRET_KEYS: ${{ inputs.secret-keys }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          [[ "$SECRET_NAME" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "::error::'$SECRET_NAME' is not a valid Kubernetes name."; exit 1; }
+          [[ -n "${SECRET_KEYS//[[:space:]]/}" ]] || { echo "::error::secret-name is set but secret-keys is empty."; exit 1; }
+          umask 077
+          envfile="$RUNNER_TEMP/k8s-secret.env"
+          trap 'rm -f "$envfile"' EXIT
+          : > "$envfile"
+          read -r -a keys <<<"$SECRET_KEYS"
+          for key in "${keys[@]}"; do
+            [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { echo "::error::'$key' is not a valid secret name (A-Z, 0-9, _)."; exit 1; }
+            value=$(jq -r --arg k "$key" '.[$k] // empty' <<<"$ALL_SECRETS")
+            [[ -n "$value" ]] || { echo "::error::GitHub secret $key is not set on environment '$ENVIRONMENT' (or the caller didn't use 'secrets: inherit')."; exit 1; }
+            [[ "$value" != *$'\n'* ]] || { echo "::error::GitHub secret $key must be a single line."; exit 1; }
+            printf '%s=%s\n' "$key" "$value" >> "$envfile"
+          done
+          kubectl create secret generic "$SECRET_NAME" -n "$NAMESPACE" --from-env-file="$envfile" --dry-run=client -o yaml \
+            | kubectl apply -f -
+          echo "Secret \`$SECRET_NAME\` updated with keys: $SECRET_KEYS (values hidden)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the manifests against the cluster (server-side dry run)
         env:

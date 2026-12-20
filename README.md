@@ -52,7 +52,7 @@ everything here.
 | `python-test.yml` | Installs requirements, runs pytest | No |
 | `docker-build-scan.yml` | Build + scan; optionally saves the scanned image as an artifact. `arch: arm64` builds an Arm image on a native Arm runner | No |
 | `docker-publish.yml` | Pushes that scanned image (no rebuild) to ACR | Yes (OIDC) |
-| `k8s-deploy.yml` | Server-side dry run, `kubectl apply`, set image by digest, wait for rollout; optional health validation through the Service's public IP (`/health` 200, `/version` contains the deployed commit) | Yes (OIDC) |
+| `k8s-deploy.yml` | Optional Kubernetes Secret from GitHub environment secrets (`secret-name`, `secret-keys`; never in Git), server-side dry run, `kubectl apply`, set image by digest, wait for rollout; optional health validation through the Service's public IP (`/health` 200, `/version` contains the deployed commit) | Yes (OIDC) |
 | `promote-image.yml` | Copies an image **by digest** from one ACR to another (dev -> prod) without rebuilding; verifies the digest is unchanged; runs in the target environment (approval) | Yes (OIDC) |
 
 Brief requirements map: Terraform/Terragrunt installation = `setup-terraform`,

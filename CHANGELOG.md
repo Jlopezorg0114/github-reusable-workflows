@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.6.0
+
+- `k8s-deploy`: optional Kubernetes Secret. New inputs `secret-name` and `secret-keys`: before the manifests are applied, the named GitHub environment secrets are copied into that Secret (created or updated), so secret values never live in Git. Values are masked, written only to a private temp file that is deleted right away, and must be single-line. Needs `secrets: inherit` in the caller. Empty `secret-name` (the default) skips it, so existing callers are unchanged.
+
 ## v2.5.0
 
 - `terragrunt-plan`, `terragrunt-apply`, `terragrunt-destroy`: pass the optional GitHub environment variable `AKS_READER_PRINCIPAL_ID` to Terragrunt as an environment variable. The live repo can then grant a person read-only Kubernetes access without writing their object ID into the repo. Empty when not set, so existing callers are unchanged.
