@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.6.1
+
+- Fix: `promote-image` copies with `docker buildx imagetools create --prefer-index=false`. Without it, buildx wraps a single-platform image (like our arm64 build) in a new image index, so the copy in the target registry got a **different digest**, and the digest check correctly failed the promotion. Now the copy is byte-for-byte, same digest.
+
 ## v2.6.0
 
 - `k8s-deploy`: optional Kubernetes Secret. New inputs `secret-name` and `secret-keys`: before the manifests are applied, the named GitHub environment secrets are copied into that Secret (created or updated), so secret values never live in Git. Values are masked, written only to a private temp file that is deleted right away, and must be single-line. Needs `secrets: inherit` in the caller. Empty `secret-name` (the default) skips it, so existing callers are unchanged.
