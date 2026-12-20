@@ -114,8 +114,10 @@ jobs:
           az acr login --name "$SOURCE"
           az acr login --name "$TARGET"
 
-      # imagetools copies the manifest and layers registry-to-registry as-is,
-      # so the digest stays the same. No build, no "docker pull" to disk.
+      # imagetools copies the manifest and layers registry-to-registry, with
+      # no build and no "docker pull" to disk. --prefer-index=false makes it a
+      # CARBON COPY: by default, a single-platform image is wrapped in a new
+      # image index, which has a different digest (caught by the check below).
       - name: Copy the image by digest
         id: copy
         env:
@@ -131,7 +133,7 @@ jobs:
           dst="$(tr "[:upper:]" "[:lower:]" <<<"$TARGET")$suffix/$REPOSITORY"
           tag_args=()
           for t in $TAGS; do tag_args+=(--tag "$dst:$t"); done
-          docker buildx imagetools create "${tag_args[@]}" "$src"
+          docker buildx imagetools create --prefer-index=false "${tag_args[@]}" "$src"
 
           # Prove it: the target must now hold the SAME digest.
           copied=$(docker buildx imagetools inspect "$dst:${TAGS%% *}" --format '{{json .Manifest}}' | jq -r .digest)
