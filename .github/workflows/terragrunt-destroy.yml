@@ -70,6 +70,11 @@ jobs:
       # (AKS RBAC Reader). Kept in a GitHub ENVIRONMENT VARIABLE, so the ID is
       # never written into a public repo. Empty when not set.
       AKS_READER_PRINCIPAL_ID: ${{ vars.AKS_READER_PRINCIPAL_ID }}
+      # Optional: object ID of THIS pipeline's own service principal (set by
+      # the live repo's oidc-setup.sh), for role assignments to the pipeline
+      # itself, e.g. Kubernetes Cluster Admin so Terraform's Helm provider can
+      # install charts. Also a variable, not in the repo. Empty when not set.
+      INFRA_PRINCIPAL_ID: ${{ vars.INFRA_PRINCIPAL_ID }}
     steps:
       - name: Check out the calling repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +128,14 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || vars.AZURE_SUBSCRIPTION_ID }}
+
+      # kubelogin lets Terraform's Helm/Kubernetes providers sign in to AKS
+      # (Entra ID; local accounts are off) with the az login above. Pinned:
+      # the same tool every run, and no "latest" lookup (needs a token).
+      - name: Install kubelogin
+        uses: azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+        with:
+          kubelogin-version: v0.2.22
 
       - name: terragrunt destroy
         env:

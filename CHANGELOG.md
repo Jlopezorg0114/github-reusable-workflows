@@ -2,6 +2,11 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org/).
 
+## v2.7.0
+
+- `terragrunt-plan`, `terragrunt-apply`, `terragrunt-destroy`: install kubelogin `v0.2.22` (pinned) after the Azure sign-in, so Terraform's Helm/Kubernetes providers can authenticate to AKS (Entra ID) with the job's `az` login.
+- Same three: pass the optional GitHub environment variable `INFRA_PRINCIPAL_ID` (the pipeline's own service principal object ID) to Terragrunt, for role assignments to the pipeline itself (e.g. AKS RBAC Cluster Admin for Helm). Empty when not set, so existing callers are unchanged.
+
 ## v2.6.1
 
 - Fix: `promote-image` copies with `docker buildx imagetools create --prefer-index=false`. Without it, buildx wraps a single-platform image (like our arm64 build) in a new image index, so the copy in the target registry got a **different digest**, and the digest check correctly failed the promotion. Now the copy is byte-for-byte, same digest.
